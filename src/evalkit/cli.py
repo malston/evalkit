@@ -1,0 +1,375 @@
+"""Command line: ``evalkit run``, ``evalkit compare``, ``evalkit report``, ``evalkit list``.
+
+Exit codes: 0 when every check passes, 1 when a threshold or regression check
+fails (or every task errored), 2 for usage and configuration errors.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import threading
+import traceback
+from pathlib import Path
+from types import TracebackType
+
+from . import __version__
+from .compare import Comparison, compare_runs
+from .dataset import DatasetError
+from .report import describe_selection, render_comparison, render_run
+from .runner import DEFAULT_MAX_ERROR_RATE, RunResult
+from .scorers import score_names
+from .spec import Eval, SpecError, _CausedSpecError, _user_frames, load_evals
+
+EXIT_OK, EXIT_FAIL, EXIT_USAGE = 0, 1, 2
+
+# The errors whose own words are the whole message.
+_USAGE_ERRORS = (SpecError, DatasetError, FileNotFoundError, ValueError)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = _parser()
+    args = parser.parse_args(argv)
+    try:
+        return args.func(args)
+    except _USAGE_ERRORS as e:
+        if isinstance(e, _CausedSpecError):
+            _print_traceback(e.__cause__)
+        print(f"evalkit: error: {e}", file=sys.stderr)
+        return EXIT_USAGE
+
+
+def _print_traceback(error: BaseException) -> None:
+    """Print the traceback of ``error``, and of the errors that led to it, without evalkit's own frames."""
+    chain = [error]
+    for e in chain:
+        chain += [prev for prev in (e.__cause__, e.__context__)
+                  if prev is not None and all(prev is not c for c in chain)]
+        tb = None
+        for frame in reversed(_user_frames(e)):
+            tb = TracebackType(tb, frame.tb_frame, frame.tb_lasti, frame.tb_lineno)
+        e.with_traceback(tb)  # an error class can refuse a plain assignment
+    traceback.print_exception(type(error), error, error.__traceback__)
+
+
+def _parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="evalkit", description="Run and compare evaluations.")
+    p.add_argument("--version", action="version", version=f"evalkit {__version__}")
+    sub = p.add_subparsers(dest="command", required=True)
+
+    run = sub.add_parser("run", help="run evals from a spec file and save the results")
+    run.add_argument("spec", help="eval file or module, optionally with :attr (e.g. evals.py:support)")
+    run.add_argument("-e", "--eval", action="append", dest="names", metavar="NAME",
+                     help="run only this eval (repeatable)")
+    run.add_argument("-o", "--out", default="runs", help="directory for saved runs (default: runs)")
+    base = run.add_mutually_exclusive_group()
+    base.add_argument("-b", "--baseline", default="latest",
+                      help="run directory to compare against, or 'latest' (default) for the "
+                           "newest earlier run of the same eval with the same selection of cases and "
+                           "number of trials; runs with too many errors are skipped")
+    base.add_argument("--no-baseline", action="store_true", help="don't compare")
+    run.add_argument("-t", "--tag", action="append", default=[], dest="tags", metavar="TAG",
+                     help="only cases with this tag, e.g. --tag quick (repeatable: any of them)")
+    run.add_argument("--all-tags", action="store_true",
+                     help="with several --tag, require every one instead of any")
+    run.add_argument("-x", "--exclude-tag", action="append", default=[], dest="exclude_tags",
+                     metavar="TAG", help="skip cases with this tag (repeatable)")
+    run.add_argument("-s", "--subset", help="a named subset defined on the Eval (subsets={...})")
+    run.add_argument("--limit", type=int, help="only the first N cases")
+    run.add_argument("--sample", type=int, help="a seeded random sample of N cases")
+    run.add_argument("--seed", type=int, default=0, help="seed for --sample (default: 0)")
+    run.add_argument("--trials", type=int, metavar="N",
+                     help="run each case N times (default: the eval's trials, normally 1)")
+    run.add_argument("-j", "--concurrency", type=int, help="override the eval's concurrency")
+    run.add_argument("--fail-under", action="append", default=[], metavar="SCORER=RATE",
+                     help="fail if SCORER's pass rate is below RATE, e.g. correct=0.9; SCORER:mean, "
+                          "SCORER:pass@k and SCORER:pass^k check those instead (repeatable)")
+    run.add_argument("--max-error-rate", type=_rate, metavar="RATE",
+                     help="fail when more than RATE of cases (of trials, with --trials) error, e.g. 0.05 or 5%% "
+                          "(default: the eval's max_error_rate, normally 5%%)")
+    run.add_argument("--fail-on-regression", action="store_true",
+                     help="fail if any case regressed against the baseline, or a scorer's total across all "
+                          "cases fell by more than chance would explain")
+    run.add_argument("-q", "--quiet", action="store_true", help="no progress output")
+    run.set_defaults(func=_cmd_run)
+
+    cmp = sub.add_parser("compare", help="compare two saved runs")
+    cmp.add_argument("baseline", help="baseline run directory")
+    cmp.add_argument("candidate", help="candidate run directory")
+    cmp.add_argument("-o", "--output", help="write the Markdown report here instead of stdout")
+    cmp.add_argument("--fail-on-regression", action="store_true")
+    cmp.set_defaults(func=_cmd_compare)
+
+    rep = sub.add_parser("report", help="print the Markdown report for one saved run")
+    rep.add_argument("run_dir")
+    rep.set_defaults(func=_cmd_report)
+
+    ls = sub.add_parser("list", help="list the evals in a spec")
+    ls.add_argument("spec")
+    ls.set_defaults(func=_cmd_list)
+    return p
+
+
+# ---- run -----------------------------------------------------------------
+
+def _rate(text: str) -> float:
+    try:
+        value = float(text.rstrip("%")) / (100 if text.endswith("%") else 1)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"expected a rate like 0.05 or 5%, got {text!r}") from None
+    if not 0 <= value <= 1:
+        raise argparse.ArgumentTypeError(f"rate must be between 0 and 1 (or 0% and 100%), got {text!r}")
+    return value
+
+
+def _parse_thresholds(items: list[str]) -> dict[str, float]:
+    out = {}
+    for item in items:
+        name, sep, value = item.partition("=")
+        try:
+            rate = float(value.rstrip("%")) / (100 if value.endswith("%") else 1)
+        except ValueError:
+            rate = -1.0
+        if not sep or not name or not 0 <= rate <= 1:
+            raise ValueError(f"--fail-under expects SCORER=RATE with RATE in [0, 1] or a %, got {item!r}")
+        out[name] = rate
+    return out
+
+
+def _latest_run(directory: Path, selection: dict, trials: int) -> Path | None:
+    """The newest saved run in ``directory`` with the same case selection and trials per case in
+    which a task succeeded.
+
+    Matching the selection means a ``--tag quick`` run is compared with the
+    last ``--tag quick`` run, not with a run of every case. Runs with
+    more errors than their error-rate limit (a missing API key, an outage) are
+    skipped, so they never become the baseline for the next comparison.
+    """
+    if not directory.is_dir():
+        return None
+    # Run ids start with a UTC timestamp, so name order is time order.
+    for run in sorted((p for p in directory.iterdir() if (p / "run.json").is_file()), reverse=True):
+        meta = json.loads((run / "run.json").read_text())
+        config = meta.get("config", {})
+        if (config.get("selection") or {}) != selection:
+            continue
+        if config.get("trials", 1) != trials:  # runs from before trials ran each case once
+            continue
+        if _can_be_baseline(meta):
+            return run
+    return None
+
+
+def _can_be_baseline(meta: dict) -> bool:
+    """Whether a run with this ``run.json`` has cases, a task that succeeded and errors within its limit."""
+    n = max((s.get("n", 0) for s in meta.get("summary", {}).values()), default=0)
+    if not n or meta.get("n_task_errors", 0) >= n:
+        return False
+    limit = meta.get("config", {}).get("max_error_rate")
+    return limit is None or meta.get("error_rate", 0) <= limit
+
+
+def _select_cases(ev: Eval, ds, args: argparse.Namespace):
+    """Apply --subset, --tag, --exclude-tag, --sample and --limit; return (dataset, selection)."""
+    selection: dict = {}
+    tags, exclude, match = list(args.tags), list(args.exclude_tags), "all" if args.all_tags else "any"
+    if args.subset:
+        if args.subset not in ev.subsets:
+            have = ", ".join(ev.subsets) or "none defined"
+            raise SpecError(f"Eval {ev.name!r} has no subset {args.subset!r} (have: {have})")
+        sub = ev.subsets[args.subset]
+        tags += list(sub.get("tags", ()))
+        exclude += list(sub.get("exclude_tags", ()))
+        match = sub.get("match", match)
+        selection["subset"] = args.subset
+    available = ds.tag_counts
+    unknown = sorted(set(tags + exclude) - set(available))
+    if unknown:
+        have = ", ".join(f"{t} ({n})" for t, n in available.items()) or "no tags"
+        raise SpecError(f"Eval {ev.name!r}: no cases are tagged {', '.join(unknown)} (dataset has: {have})")
+    if tags:
+        ds = ds.tagged(*tags, match=match)
+        selection.update(tags=sorted(set(tags)), match=match)
+    if exclude:
+        ds = ds.untagged(*exclude)
+        selection["exclude_tags"] = sorted(set(exclude))
+    if args.sample:
+        ds = ds.sample(args.sample, seed=args.seed)
+        selection.update(sample=args.sample, seed=args.seed)
+    if args.limit:
+        ds = ds[: args.limit]
+        selection["limit"] = args.limit
+    if not len(ds):
+        raise SpecError(f"Eval {ev.name!r}: the selection {selection} matches no cases")
+    return ds, selection
+
+
+class _Progress:
+    def __init__(self, label: str, total: int, enabled: bool) -> None:
+        self.label, self.total, self.done = label, total, 0
+        self.enabled = enabled and sys.stderr.isatty()
+        self.lock = threading.Lock()
+
+    def __call__(self, _result) -> None:
+        with self.lock:
+            self.done += 1
+            if self.enabled:
+                print(f"\r  {self.label}: {self.done}/{self.total}", end="", file=sys.stderr, flush=True)
+
+    def close(self) -> None:
+        if self.enabled:
+            print("\r" + " " * (len(self.label) + 30) + "\r", end="", file=sys.stderr, flush=True)
+
+
+def _select(evals: list[Eval], names: list[str] | None) -> list[Eval]:
+    if not names:
+        return evals
+    by_name = {e.name: e for e in evals}
+    missing = [n for n in names if n not in by_name]
+    if missing:
+        raise SpecError(f"No eval named {', '.join(missing)}; have {', '.join(by_name)}")
+    return [by_name[n] for n in names]
+
+
+def _prepare(ev: Eval, args: argparse.Namespace):
+    """Load and select the cases of one eval and build its runner; return (dataset, selection, runner, progress).
+
+    A mistake in the eval's options shows here, before any task runs.
+    """
+    try:
+        ds, selection = _select_cases(ev, ev.load_dataset(), args)
+        trials = ev.trials if args.trials is None else args.trials
+        progress = _Progress(ev.name, len(ds) * trials, not args.quiet)
+        return ds, selection, ev.runner(concurrency=args.concurrency, trials=trials, on_result=progress), progress
+    except (KeyboardInterrupt, *_USAGE_ERRORS):
+        raise
+    except BaseException as e:  # a loader of the user's can call sys.exit()
+        raise _CausedSpecError(f"Eval {ev.name!r}", e) from e
+
+
+def _cmd_run(args: argparse.Namespace) -> int:
+    # Checked before any eval runs: a later eval must not fail on a flag after paid tasks.
+    for flag, value in (("--trials", args.trials), ("--limit", args.limit), ("--sample", args.sample)):
+        if value is not None and value < 1:
+            raise ValueError(f"{flag} must be >= 1, got {value}")
+    extra_thresholds = _parse_thresholds(args.fail_under)
+    evals = _select(load_evals(args.spec), args.names)
+    for ev in evals:
+        ev.check_threshold_keys(extra_thresholds)
+    prepared = [_prepare(ev, args) for ev in evals]
+    failed = False
+
+    for ev, (ds, selection, runner, progress) in zip(evals, prepared):
+        eval_dir = Path(args.out) / ev.name
+        baseline_dir = None
+        if not args.no_baseline:
+            baseline_dir = (_latest_run(eval_dir, selection, runner.trials) if args.baseline == "latest"
+                            else Path(args.baseline))
+
+        result = runner.run(ds)
+        progress.close()
+        result.config["eval"] = ev.name
+        if selection:
+            result.config["selection"] = selection
+            print(f"Selection: {describe_selection(selection)} ({len(ds)} cases)")
+        max_error_rate = ev.max_error_rate if args.max_error_rate is None else args.max_error_rate
+        result.config["max_error_rate"] = max_error_rate
+        # Saved for later comparisons: a scorer that must always pass has no noise margin.
+        result.config["thresholds"] = {**ev.thresholds, **extra_thresholds}
+        # Errors first: with too many of them, the score thresholds below say nothing.
+        problems = result.health(max_error_rate) + ev.check_thresholds(result, extra_thresholds)
+        run_dir = result.save(eval_dir)
+
+        print(result.format_summary())
+        for g in result.error_groups()[:3]:
+            print(f"  error x{g.count} in {g.source}: {g.message[:150]}")
+        if baseline_dir is not None:
+            comparison = compare_runs(RunResult.load(baseline_dir), result)
+            if args.fail_on_regression:
+                problems = [*problems, *_regression_problems(comparison)]
+            report = render_comparison(comparison, threshold_problems=problems,
+                                       max_error_rate=max_error_rate)
+            n_reg, n_imp = len(comparison.regressions), len(comparison.improvements)
+            print(f"vs {baseline_dir.name}: {n_imp} improved, {n_reg} regressed")
+            for change in comparison.suite:
+                print(f"  {change} across all cases")
+            for d in comparison.scorers.values():
+                if d.pass_rate_delta:
+                    print(f"  {d.name}: {d.pass_rate_delta * 100:+.1f} pts")
+        else:
+            report = render_run(result, threshold_problems=problems, max_error_rate=max_error_rate)
+            if args.baseline == "latest" and not args.no_baseline:
+                print("No previous run to compare against; this run is now the baseline."
+                      if _can_be_baseline(result.to_dict()) else
+                      "No previous run to compare against. This run had too many errors to become the baseline.")
+        (run_dir / "report.md").write_text(report, encoding="utf-8")
+        print(f"Report: {run_dir / 'report.md'}")
+
+        if problems:
+            failed = True
+            for p in problems:
+                print(f"FAIL {ev.name}: {p}", file=sys.stderr)
+        print()
+    return EXIT_FAIL if failed else EXIT_OK
+
+
+def _regression_problems(comparison: Comparison) -> list[str]:
+    """What ``--fail-on-regression`` fails a run for: the cases that regressed, then each total that fell."""
+    against, n = f"against {comparison.baseline.run_id}", len(comparison.regressions)
+    return [*([f"{n} case(s) regressed {against}"] if n else []),
+            *(f"{drop} across all cases {against}" for drop in comparison.suite_drops)]
+
+
+# ---- other commands ------------------------------------------------------
+
+def _saved_error_limit(run: RunResult) -> float:
+    """The error limit ``evalkit run`` saved with this run. Runs made in Python and old runs have none."""
+    return run.config.get("max_error_rate", DEFAULT_MAX_ERROR_RATE)
+
+
+def _cmd_compare(args: argparse.Namespace) -> int:
+    comparison = compare_runs(RunResult.load(args.baseline), RunResult.load(args.candidate))
+    problems = _regression_problems(comparison) if args.fail_on_regression else []
+    report = render_comparison(comparison, threshold_problems=problems,
+                               max_error_rate=_saved_error_limit(comparison.candidate))
+    if args.output:
+        Path(args.output).write_text(report, encoding="utf-8")
+        print(f"Report: {args.output}")
+    else:
+        print(report, end="")
+    return EXIT_FAIL if problems else EXIT_OK
+
+
+def _cmd_report(args: argparse.Namespace) -> int:
+    run = RunResult.load(args.run_dir)
+    print(render_run(run, max_error_rate=_saved_error_limit(run)), end="")
+    return EXIT_OK
+
+
+def _cmd_list(args: argparse.Namespace) -> int:
+    for ev in load_evals(args.spec):
+        scorers = ", ".join(n for s in ev.scorers for n in score_names(s))
+        print(f"{ev.name}: {ev.description or ''}".rstrip(": ") + f"  [scorers: {scorers}]")
+        try:
+            ds = ev.load_dataset()
+        except (Exception, SystemExit) as e:  # listing shouldn't fail on one bad dataset
+            print(f"  dataset: error: {e}")
+            continue
+        tags = ", ".join(f"{t} ({n})" for t, n in ds.tag_counts.items()) or "none"
+        print(f"  cases: {len(ds)}; tags: {tags}")
+        for name, sub in ev.subsets.items():
+            print(f"  subset {name}: {describe_selection(_subset_selection(sub))}")
+    return EXIT_OK
+
+
+def _subset_selection(sub) -> dict:
+    out = {}
+    if sub.get("tags"):
+        out.update(tags=sorted(sub["tags"]), match=sub.get("match", "any"))
+    if sub.get("exclude_tags"):
+        out["exclude_tags"] = sorted(sub["exclude_tags"])
+    return out
+
+
+if __name__ == "__main__":
+    sys.exit(main())

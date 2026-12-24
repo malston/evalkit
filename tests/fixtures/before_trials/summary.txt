@@ -1,0 +1,8 @@
+Run 20261223T194534.436Z-2e42eb on 'words' (5 examples, 0.0s, 2 with errors (40.0%), 1 task errors)
+scorer      |   mean |   pass |    passed | errors
+-------------------------------------------------
+exact_match |  60.0% |  60.0% |    3/5    | 0
+contains    |  60.0% |  60.0% |    3/5    | 0
+short       |  40.0% |  40.0% |    2/5    | 1
+signed      |   0.0% |   0.0% |    0/5    | 0
+cases passed: 3/5 (60.0%); rule: average score ≥ 50%

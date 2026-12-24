@@ -1,0 +1,42 @@
+# Runs the evalkit test suite (uv run --locked --extra dev pytest) on every
+# pull request and on pushes to main. A uv.lock that no longer matches
+# pyproject.toml fails the job. The matrix covers Python 3.10, the floor set
+# by requires-python, and 3.15, the latest stable release, so code that breaks
+# either end of the supported range fails here. The suite needs no network
+# access or API keys.
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: pytest (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      # Let both versions finish so a failure on one still shows the other's result.
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.15"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # No later step uses git, so keep the job token out of .git/config.
+          persist-credentials: false
+
+      # python-version sets UV_PYTHON, so every later uv command uses the matrix version.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Show Python version
+        run: uv run --locked --extra dev python --version
+
+      - name: Run tests
+        run: uv run --locked --extra dev pytest

@@ -1,0 +1,81 @@
+{
+  "run_id": "20261223T194534.436Z-2e42eb",
+  "started_at": "2026-12-23T19:45:34+00:00",
+  "duration_s": 0.001,
+  "dataset": {
+    "name": "words",
+    "fingerprint": "3e03018fa54ab73ba2daeba59ffcdc75f44cf4565c9ba3c0f975cf546f935f09"
+  },
+  "config": {
+    "task": "words",
+    "scorers": [
+      "exact_match",
+      "contains",
+      "short",
+      "signed"
+    ],
+    "concurrency": 8,
+    "timeout_s": null,
+    "retries": 0,
+    "case_threshold": 0.5,
+    "required": [],
+    "weights": {
+      "exact_match": 1.0,
+      "contains": 1.0,
+      "short": 1.0,
+      "signed": 1.0
+    },
+    "eval": "words",
+    "selection": {
+      "tags": [
+        "smoke"
+      ],
+      "match": "any"
+    },
+    "max_error_rate": 1.0
+  },
+  "summary": {
+    "exact_match": {
+      "name": "exact_match",
+      "n": 5,
+      "mean": 0.6,
+      "pass_rate": 0.6,
+      "n_passed": 3,
+      "n_scorer_errors": 0
+    },
+    "contains": {
+      "name": "contains",
+      "n": 5,
+      "mean": 0.6,
+      "pass_rate": 0.6,
+      "n_passed": 3,
+      "n_scorer_errors": 0
+    },
+    "short": {
+      "name": "short",
+      "n": 5,
+      "mean": 0.4,
+      "pass_rate": 0.4,
+      "n_passed": 2,
+      "n_scorer_errors": 1
+    },
+    "signed": {
+      "name": "signed",
+      "n": 5,
+      "mean": 0.0,
+      "pass_rate": 0.0,
+      "n_passed": 0,
+      "n_scorer_errors": 0
+    }
+  },
+  "latency": {
+    "mean": 0.00025875866413116455,
+    "p50": 0.00021370779722929,
+    "p95": 0.000544459093362093,
+    "max": 0.000544459093362093
+  },
+  "case_pass_rate": 0.6,
+  "n_task_errors": 1,
+  "n_errored_cases": 2,
+  "error_rate": 0.4
+}
