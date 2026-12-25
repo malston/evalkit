@@ -3,10 +3,13 @@
 The first tests read the page with the standard library. The rest run the page's own copy
 of evalkit's rules, as it stands in the page, with Node, and compare each answer with evalkit's.
 """
+import contextlib
+import io
 import json
 import os
 import random
 import re
+import shlex
 import shutil
 import subprocess
 from dataclasses import replace
@@ -171,7 +174,62 @@ def test_every_link_out_of_the_page_leads_to_a_file_in_the_repo(page):
 
 # ---- its facts are evalkit's ---------------------------------------------
 
-def test_each_fact_is_there_once_and_is_what_evalkit_says(page, monkeypatch):
+@pytest.fixture(scope="module")
+def walk(page, tmp_path_factory):
+    """(exit code, run, report) of each command in the walkthrough, run as the page prints it, and then of the
+    last one again with --fail-on-regression."""
+    clone = tmp_path_factory.mktemp("clone")
+    shutil.copytree(REPO / "examples", clone / "examples", ignore=shutil.ignore_patterns("__pycache__"))
+    commands = [shlex.split(e.text) for e in page.all("pre")]
+    commands.append([*commands[-1], "--fail-on-regression", "--baseline"])
+    done = []
+    for words in commands:
+        settings = dict(word.split("=") for word in words[:words.index("evalkit")])
+        args = words[words.index("evalkit") + 1:]
+        if args[-1] == "--baseline":
+            args.append(str(done[0][1]))
+        with pytest.MonkeyPatch.context() as patch, contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(io.StringIO()):
+            patch.chdir(clone)
+            patch.delenv("ANTHROPIC_API_KEY", raising=False)
+            patch.delenv("RECIPES_STUB", raising=False)
+            for name, value in settings.items():
+                patch.setenv(name, value)
+            code = main(args)
+        done.append((code, max((clone / "runs" / "recipes").iterdir())))
+    return [(code, RunResult.load(folder), (folder / "report.md").read_text(encoding="utf-8")) for code, folder in done]
+
+
+def walkthrough_facts(walk):
+    (first_code, first, _), (second_code, second, report), (flag_code, _, _) = walk
+    def answers(run):
+        return {r.example.id: json.loads(r.output)["item"] for r in run}
+    def rate(run):
+        item = run.summary()["item"]
+        return f"{item.n_passed} of {item.n} ({item.pass_rate:.1%})"
+    comparison = compare_runs(first, second)
+    [better], [worse] = comparison.improvements, comparison.regressions
+    assert (better.id, worse.id) == ("eggs", "olive-oil")
+    [olive_oil] = [r.example for r in first if r.example.id == "olive-oil"]
+    return {
+        "walk-cases": f"{len(first)}", "olive-input": olive_oil.input, "olive-expected": olive_oil.expected,
+        "first-rate": rate(first), "first-exit": f"{first_code}",
+        "second-rate": rate(second), "second-exit": f"{second_code}", "flag-exit": f"{flag_code}",
+        "eggs-first": answers(first)["eggs"], "eggs-second": answers(second)["eggs"],
+        "olive-first": answers(first)["olive-oil"], "olive-second": answers(second)["olive-oil"],
+        "report-opening": re.search(r"^\*\*Mixed\.\*\* .*? regressed\.", report, flags=re.M).group().replace("*", ""),
+    }
+
+
+def test_the_walkthrough_shows_the_grade_of_every_case(page, walk):
+    for name, (_, run, _) in zip(("first", "second"), walk):
+        [grades] = page.all("ul", **{"data-run": name})
+        shown = [(e.text, e.attrs["data-tone"]) for e in page.all("li") if grades in e.parents]
+        assert shown == [(f"{r.example.id}: right", "good") if r.scores["item"].passed else
+                         (f"{r.example.id}: wrong", "bad") for r in run]
+
+
+def test_each_fact_is_there_once_and_is_what_evalkit_says(page, walk, monkeypatch):
     monkeypatch.setenv("RECIPES_OFFLINE", "1")
     [recipes] = load_evals(str(REPO / "examples" / "recipes.py"))
     [eggs] = [r for r in recipes.runner().run(recipes.load_dataset()) if r.example.id == "eggs"]
@@ -189,6 +247,7 @@ def test_each_fact_is_there_once_and_is_what_evalkit_says(page, monkeypatch):
         "eggs-format": f"{eggs.scores['format'].value:g}, {passed[eggs.scores['format'].passed]}",
         "eggs-average": f"{eggs.case_score:g}",
         "eggs-verdict": passed[eggs.passed],
+        **walkthrough_facts(walk),
     }.items())
 
 

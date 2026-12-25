@@ -108,7 +108,24 @@ legend { font-weight: 600; padding: 0 0.375rem; }
   border-block: 1px solid var(--line); }
 #change-try :is(input, button) { scroll-margin-block: 4.5rem; }
 .checks { list-style: none; padding: 0; margin: 0; }
+
+pre { margin: 0 0 1rem; padding: 0.5rem 0.75rem; background: var(--sunk); border-radius: 4px; white-space: pre-wrap; }
+pre code { padding: 0; }
+.grades { list-style: none; margin: 0 0 1rem; padding: 0; display: flex; flex-wrap: wrap; gap: 0.25rem 1.25rem; }
+.panes { margin: 0; }
+.panes > li > :is(p, dl) { max-width: 44rem; }
+.panes > li > :last-child { margin-bottom: 0; }
+html:not(.js) .controls { display: none; }
+/* All panes lie in one grid cell and only one is visible, so the box keeps its height and the buttons stay in place. */
+.js .panes { display: grid; list-style: none; padding: 0; }
+.js .panes > li { grid-area: 1 / 1; min-width: 0; visibility: hidden; }
+.js .panes > li.now { visibility: visible; }
+.js .panes h3 { display: none; }
+.controls .answer { margin: 0; }
+[aria-disabled="true"] { color: var(--quiet); border-style: dashed; cursor: default; }
 .checks li { padding: 0.25rem 0; }
+
+@media (prefers-reduced-motion: reduce) { [data-go="play"] { display: none; } }
 
 @media (max-width: 52rem) {
   html { scroll-padding-top: 4.5rem; }
@@ -143,6 +160,7 @@ legend { font-weight: 600; padding: 0 0.375rem; }
     <ul>
       <li><a href="#overview">What evalkit does</a></li>
       <li><a href="#run">The steps of one run</a></li>
+      <li><a href="#walkthrough">Follow one change</a></li>
     </ul>
     <p>Try it</p>
     <ul>
@@ -227,6 +245,70 @@ legend { font-weight: 600; padding: 0 0.375rem; }
     <a href="https://github.com/malston/evalkit/blob/main/src/evalkit/cli.py">src/evalkit/cli.py</a>,
     <a href="https://github.com/malston/evalkit/blob/main/src/evalkit/runner.py">src/evalkit/runner.py</a> and
     <a href="https://github.com/malston/evalkit/blob/main/docs/guide.md#running-an-eval-with-one-command">docs/guide.md</a>.</footer>
+</section>
+
+<section id="walkthrough" aria-labelledby="walkthrough-title">
+  <h2 id="walkthrough-title">Follow one change</h2>
+  <p>Here is a change from start to end: a first run, the change, a second run, and what evalkit says about it. The numbers are
+    real. They come from an example in the repository. No AI model gave the answers: a small program stands in for one, and
+    the change is a second version of that program, as if you had changed the prompt.</p>
+  <div class="tryit pages" role="group" aria-label="One change, step by step">
+    <div class="controls">
+      <p class="row"><button type="button" data-go="back">Back</button><button type="button" data-go="next">Next</button>
+        <button type="button" data-go="play">Play</button></p>
+      <p class="answer" role="status"></p>
+    </div>
+    <div><ol class="panes">
+      <li><h3>The eval</h3>
+        <p>The task reads one line of a recipe and names the item to buy. There are <span data-fact="walk-cases">8</span>
+          cases. For the line <code data-fact="olive-input">olive oil, to fry</code>, the right item is
+          <code data-fact="olive-expected">olive oil</code>.</p>
+        <p>Two scorers grade each answer. The scorer <code>item</code> checks that it is the right item, and
+          <code>format</code> that the answer has the right form.</p></li>
+      <li><h3>The first run</h3>
+        <pre><code>RECIPES_OFFLINE=1 evalkit run examples/recipes.py</code></pre>
+        <p>The scorer <code>item</code> passed <strong data-fact="first-rate">7 of 8 (87.5%)</strong>:</p>
+        <ul class="grades" data-run="first"><li data-tone="good">flour: right</li><li data-tone="good">salt: right</li><li data-tone="bad">eggs: wrong</li><li data-tone="good">lemon: right</li><li data-tone="good">butter: right</li><li data-tone="good">chickpeas: right</li><li data-tone="good">garlic: right</li><li data-tone="good">olive-oil: right</li></ul>
+        <p>There is no earlier run to compare with. The exit code is <span data-fact="first-exit">0</span>: every check
+          passed.</p></li>
+      <li><h3>The change</h3>
+        <p>You want to fix the eggs. The first version keeps every word that is left after the amount and the unit, so it
+          answers “large eggs”. The second version keeps only the last word.</p>
+        <p>Nothing else changes. The cases and the scorers stay the same, so any difference comes from the new
+          version.</p></li>
+      <li><h3>The second run</h3>
+        <pre><code>RECIPES_OFFLINE=1 RECIPES_STUB=v2 evalkit run examples/recipes.py</code></pre>
+        <p>The scorer <code>item</code> passed <strong data-fact="second-rate">7 of 8 (87.5%)</strong>:</p>
+        <ul class="grades" data-run="second"><li data-tone="good">flour: right</li><li data-tone="good">salt: right</li><li data-tone="good">eggs: right</li><li data-tone="good">lemon: right</li><li data-tone="good">butter: right</li><li data-tone="good">chickpeas: right</li><li data-tone="good">garlic: right</li><li data-tone="bad">olive-oil: wrong</li></ul>
+        <p>That is the same number as before. If you saw only the number, you would think that the change did
+          nothing.</p></li>
+      <li><h3>The comparison</h3>
+        <p>evalkit takes the first run as the baseline. It is a run of the same eval with the same selection of cases, each
+          tried the same number of times, and it had no errors. The report opens with:
+          <strong data-fact="report-opening">Mixed. 1 case(s) improved and 1 regressed.</strong></p>
+        <div class="wide"><table>
+          <thead><tr><th scope="col">Case</th><th scope="col">First answer</th><th scope="col">Second answer</th>
+            <th scope="col">Result</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">eggs</th><td data-fact="eggs-first">large eggs</td><td data-fact="eggs-second">eggs</td>
+              <td data-tone="good">improved</td></tr>
+            <tr><th scope="row">olive-oil</th><td data-fact="olive-first">olive oil</td><td data-fact="olive-second">oil</td>
+              <td data-tone="bad">regressed</td></tr>
+          </tbody></table></div>
+        <p>Regressed means that a scorer passed the case before and fails it now. Improved is the reverse.</p></li>
+      <li><h3>Your decision</h3>
+        <p>The change fixed one line and broke another, and you know which. You can keep the first version, or work on the
+          second until it gets both right.</p>
+        <p>The exit code is <span data-fact="second-exit">0</span> again, because evalkit reports a regression but does not fail
+          the run for it. With <code>--fail-on-regression</code> at the end of the second command, it is
+          <span data-fact="flag-exit">1</span>.</p></li>
+    </ol></div>
+  </div>
+  <footer>Based on
+    <a href="https://github.com/malston/evalkit/blob/main/examples/recipes.py">examples/recipes.py</a> and
+    <a href="https://github.com/malston/evalkit/blob/main/docs/why-evalkit.md#a-worked-example-did-the-new-prompt-help">docs/why-evalkit.md</a>.
+    To run it yourself, <a href="https://github.com/malston/evalkit/blob/main/docs/guide.md#install">install evalkit</a> in a
+    clone of the repository.</footer>
 </section>
 
 <section id="case" aria-labelledby="case-title">
@@ -557,6 +639,48 @@ const openMenu = (open) => {
 root.classList.add("js");
 byId("menu-button").addEventListener("click", () => openMenu(!menu.classList.contains("open")));
 menu.addEventListener("click", (event) => { if (event.target.closest("a")) openMenu(false); });
+
+// ---- parts that show one pane at a time ----
+const calm = matchMedia("(prefers-reduced-motion: reduce)");
+for (const box of document.querySelectorAll(".pages")) {
+  const panes = [...box.querySelectorAll(".panes > li")], last = panes.length - 1;
+  const button = (go) => box.querySelector(`[data-go="${go}"]`);
+  let now = 0, timer = null;
+
+  function show(index) {
+    now = index;
+    panes.forEach((pane, i) => pane.classList.toggle("now", i === now));
+    say(box.querySelector("[role=status]"), `Step ${now + 1} of ${panes.length}: ${panes[now].querySelector("h3").textContent}`);
+    button("back").setAttribute("aria-disabled", now === 0);
+    button("next").setAttribute("aria-disabled", now === last);
+  }
+  function pause() {
+    clearTimeout(timer);
+    timer = null;
+    if (button("play")) button("play").textContent = "Play";
+  }
+  // Each step stays for as long as it takes to read.
+  function play() {
+    if (now === last || calm.matches) return pause();
+    const words = panes[now].textContent.split(/\s+/).length;
+    timer = setTimeout(() => { show(now + 1); play(); }, 2000 + 300 * words);
+    button("play").textContent = "Pause";
+  }
+  box.addEventListener("click", (event) => {
+    const go = event.target.closest("[data-go]")?.dataset.go;
+    if (!go) return;
+    const playing = timer !== null;
+    pause();
+    if (go === "back") show(Math.max(now - 1, 0));
+    if (go === "next") show(Math.min(now + 1, last));
+    if (go === "play" && !playing) {
+      show(now === last ? 0 : now + 1);
+      play();
+    }
+    box.scrollIntoView({ block: "nearest" });
+  });
+  show(0);
+}
 
 // ---- the parts to try: read the controls, ask the rules, show the answer ----
 const fact = (name) => document.querySelector(`[data-fact="${name}"]`).textContent;
