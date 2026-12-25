@@ -3,10 +3,14 @@
 The first tests read the page with the standard library. The rest run the page's own copy
 of evalkit's rules, as it stands in the page, with Node, and compare each answer with evalkit's.
 """
+import contextlib
+import inspect
+import io
 import json
 import os
 import random
 import re
+import shlex
 import shutil
 import subprocess
 from dataclasses import replace
@@ -171,14 +175,77 @@ def test_every_link_out_of_the_page_leads_to_a_file_in_the_repo(page):
 
 # ---- its facts are evalkit's ---------------------------------------------
 
-def test_each_fact_is_there_once_and_is_what_evalkit_says(page, monkeypatch):
+def run_in_a_clone(commands, clone):
+    """(exit code, run, folder) of each command, run one after the other in a new copy of the examples."""
+    shutil.copytree(REPO / "examples", clone / "examples", ignore=shutil.ignore_patterns("__pycache__"))
+    done = []
+    for words in map(shlex.split, commands):
+        settings = dict(word.split("=") for word in words[:words.index("evalkit")])
+        with pytest.MonkeyPatch.context() as patch, contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(io.StringIO()):
+            patch.chdir(clone)
+            patch.delenv("ANTHROPIC_API_KEY", raising=False)
+            patch.delenv("RECIPES_STUB", raising=False)
+            for name, value in settings.items():
+                patch.setenv(name, value)
+            code = main(words[words.index("evalkit") + 1:])
+        folder = max((clone / "runs" / "recipes").iterdir())
+        done.append((code, RunResult.load(folder), folder))
+    return done
+
+
+@pytest.fixture(scope="module")
+def walk(page, tmp_path_factory):
+    """What the two commands of the walkthrough give, as the page prints them, and then what the second one gives
+    when it had --fail-on-regression from the start."""
+    first, second = [e.text for e in page.all("pre")]
+    with_flag = run_in_a_clone([first, f"{second} --fail-on-regression"], tmp_path_factory.mktemp("clone"))
+    return [*run_in_a_clone([first, second], tmp_path_factory.mktemp("clone")), with_flag[-1]]
+
+
+def walkthrough_facts(walk):
+    (first_code, first, _), (second_code, second, folder), (flag_code, _, _) = walk
+    report = (folder / "report.md").read_text(encoding="utf-8")
+    def answers(run):
+        return {r.example.id: json.loads(r.output)["item"] for r in run}
+    def rate(run):
+        item = run.summary()["item"]
+        return f"{item.n_passed} of {item.n} ({item.pass_rate:.1%})"
+    comparison = compare_runs(first, second)
+    [better], [worse] = comparison.improvements, comparison.regressions
+    assert (better.id, worse.id) == ("eggs", "olive-oil")
+    [olive_oil] = [r.example for r in first if r.example.id == "olive-oil"]
+    return {
+        "default-folder": folder.parts[-3], "walk-cases": f"{len(first)}",
+        "olive-input": olive_oil.input, "olive-expected": olive_oil.expected,
+        "first-rate": rate(first), "first-exit": f"{first_code}",
+        "second-rate": rate(second), "second-exit": f"{second_code}", "flag-exit": f"{flag_code}",
+        "eggs-first": answers(first)["eggs"], "eggs-second": answers(second)["eggs"],
+        "olive-first": answers(first)["olive-oil"], "olive-second": answers(second)["olive-oil"],
+        "report-opening": re.search(r"^\*\*Mixed\.\*\* .*? regressed\.", report, flags=re.M).group().replace("*", ""),
+    }
+
+
+def test_the_walkthrough_shows_the_grade_of_every_case(page, walk):
+    for name, (_, run, _) in zip(("first", "second"), walk):
+        [grades] = page.all("ul", **{"data-run": name})
+        shown = [(e.text, e.attrs["data-tone"]) for e in page.all("li") if grades in e.parents]
+        assert shown == [(f"{r.example.id}: right", "good") if r.scores["item"].passed else
+                         (f"{r.example.id}: wrong", "bad") for r in run]
+
+
+def test_each_fact_is_there_once_and_is_what_evalkit_says(page, walk, monkeypatch):
     monkeypatch.setenv("RECIPES_OFFLINE", "1")
     [recipes] = load_evals(str(REPO / "examples" / "recipes.py"))
     [eggs] = [r for r in recipes.runner().run(recipes.load_dataset()) if r.example.id == "eggs"]
     passed = {True: "passed", False: "failed"}
+    runner = {name: setting.default for name, setting in inspect.signature(Runner).parameters.items()}
     assert sorted((e.attrs["data-fact"], e.text) for e in page.elements if "data-fact" in e.attrs) == sorted({
         "default-case-threshold": f"{DEFAULT_CASE_THRESHOLD:g}",
         "default-error-limit": f"{DEFAULT_MAX_ERROR_RATE:.0%}",
+        "default-concurrency": f"{runner['concurrency']}",
+        "default-retries": f"{runner['retries']}",
+        "first-wait": f"{runner['backoff_s']:g}",
         "exit-ok": f"{EXIT_OK}",
         "exit-fail": f"{EXIT_FAIL}",
         "exit-usage": f"{EXIT_USAGE}",
@@ -189,7 +256,57 @@ def test_each_fact_is_there_once_and_is_what_evalkit_says(page, monkeypatch):
         "eggs-format": f"{eggs.scores['format'].value:g}, {passed[eggs.scores['format'].passed]}",
         "eggs-average": f"{eggs.case_score:g}",
         "eggs-verdict": passed[eggs.passed],
+        **walkthrough_facts(walk),
     }.items())
+
+
+def test_the_map_has_a_button_and_an_entry_for_each_module(page):
+    modules = sorted(p.name for p in (REPO / "src" / "evalkit").glob("*.py"))
+    entries = {e.attrs["data-module"]: e for e in page.all("li") if "data-module" in e.attrs}
+    assert sorted(entries) == modules
+    buttons = [(e.text, e.attrs["data-go"]) for e in page.all("button") if e.attrs.get("data-go", "").startswith("part-")]
+    assert sorted(buttons) == [(module, entries[module].attrs["id"]) for module in modules]
+    for module, entry in entries.items():
+        links = {e.attrs["href"] for e in page.all("a") if entry in e.parents}
+        assert f"{REPO_URL}src/evalkit/{module}" in links, module
+
+
+def test_the_files_of_a_run_are_those_that_a_run_writes(page, walk):
+    _, _, folder = walk[0]
+    assert sorted(e.text for e in page.elements if "data-file" in e.attrs) == sorted(f.name for f in folder.iterdir())
+
+
+def test_the_commands_and_their_options_are_those_of_evalkit(page, capsys, monkeypatch):
+    monkeypatch.setenv("PYTHON_COLORS", "0")  # from Python 3.14 on, FORCE_COLOR would color the help
+
+    def ask_help(*command):
+        with pytest.raises(SystemExit):
+            main([*command, "--help"])
+        return capsys.readouterr().out
+
+    def options(lines):
+        """(short, long) of each option in lines such as "  -o, --out FOLDER"."""
+        return sorted(set(re.findall(r"^  (?:(-\w)\b[^-\n]*)?(--[\w-]+)", lines, flags=re.M)) - {("-h", "--help")})
+
+    def shown(command):
+        return options("\n".join("  " + e.text for e in page.all("code", **{"data-option": command})))
+
+    commands = re.search(r"\{([\w,]+)\}", ask_help()).group(1).split(",")
+    lines = [e.text.split() for e in page.all("code") if "data-command" in e.attrs]
+    assert [words[:2] for words in lines] == [["evalkit", command] for command in commands]
+    assert shown("evalkit") == options(ask_help())
+    for _, command, *arguments in lines:
+        text = ask_help(command)
+        assert shown(command) == options(text)
+        needed = text.partition("positional arguments:")[2].partition("options:")[0]
+        assert len(arguments) == len(re.findall(r"^  \w+", needed, flags=re.M)), command
+
+
+def test_the_glossary_uses_the_words_of_the_docs(page):
+    [section] = page.all("section", id="glossary")
+    words = [e.text for e in page.all("dt") if section in e.parents]
+    glossary = (REPO / "docs" / "why-evalkit.md").read_text(encoding="utf-8").partition("## Glossary")[2]
+    assert words and set(words) <= set(re.findall(r"^\*\*(.+?)(?: \(.+\))?\.\*\*", glossary, flags=re.M))
 
 
 # ---- its rules are evalkit's ---------------------------------------------

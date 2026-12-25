@@ -92,6 +92,12 @@ input[type="checkbox"] { width: 1.25rem; height: 1.25rem; accent-color: var(--ac
 [data-tone="good"]::before { content: "+" / ""; }
 [data-tone="bad"]::before { content: "\2212" / ""; }
 [data-tone="unsure"]::before { content: "~" / ""; }
+.options { width: 100%; max-width: 52rem; }
+.options :is(th, td) { border-bottom: 1px solid var(--line); vertical-align: top; }
+.options th { font-size: 0.9375rem; font-weight: 600; }
+.options th[scope="row"] { font-weight: 400; }
+.options th code { overflow-wrap: normal; }
+.options .group { padding-top: 1.25rem; }
 .codes { margin: 0 0 1rem; max-width: 44rem; }
 .codes th, .codes td { border-bottom: 1px solid var(--line); vertical-align: top; }
 .codes td:first-child { font: 600 1.25rem var(--mono); }
@@ -102,13 +108,32 @@ legend { font-weight: 600; padding: 0 0.375rem; }
 .slide { display: grid; grid-template-columns: minmax(5.5rem, 8.5rem) minmax(3rem, 1fr) 4.5rem; gap: 0.5rem; align-items: center;
   margin: 0; min-height: 2.25rem; }
 .slide input { width: 100%; accent-color: var(--accent); }
-/* This part is taller than a window, so its answer line stays at the edge when it would be out of view. The margins keep
+/* A part can be taller than a window, so its answer line stays at the edge when it would be out of view. The margins keep
    the control that has the focus from under it. */
-#change-answer { position: sticky; top: 0; bottom: 0; margin: 0; padding: 0.75rem 1.25rem; background: var(--panel);
+.tryit > .answer { position: sticky; top: 0; bottom: 0; margin: 0; padding: 0.75rem 1.25rem; background: var(--panel);
   border-block: 1px solid var(--line); }
-#change-try :is(input, button) { scroll-margin-block: 4.5rem; }
+.tryit :is(input, button, select) { scroll-margin-block: 6rem; }
 .checks { list-style: none; padding: 0; margin: 0; }
+
+pre { margin: 0 0 1rem; padding: 0.5rem 0.75rem; background: var(--sunk); border-radius: 4px; white-space: pre-wrap; }
+pre code { padding: 0; }
+.grades { list-style: none; margin: 0 0 1rem; padding: 0; display: flex; flex-wrap: wrap; gap: 0.25rem 1.25rem; }
+.panes { margin: 0; }
+.panes > li > :is(p, dl) { max-width: 44rem; }
+.panes > li > :last-child { margin-bottom: 0; }
+html:not(.js) .controls { display: none; }
+/* All panes lie in one grid cell and only one is visible, so the box keeps its height and the buttons stay in place. */
+.js .panes { display: grid; list-style: none; padding: 0; }
+.js .panes > li { grid-area: 1 / 1; min-width: 0; visibility: hidden; }
+.js .panes > li.now { visibility: visible; }
+.js .panes h3 { display: none; }
+.controls .answer { margin: 0; }
+.map button { display: block; width: 100%; margin-top: 0.5rem; padding: 0.25rem 0.5rem; text-align: left; font: 0.875rem var(--mono); }
+button[aria-current="true"] { background: var(--accent); color: var(--on-accent); }
+[aria-disabled="true"] { color: var(--quiet); border-style: dashed; cursor: default; }
 .checks li { padding: 0.25rem 0; }
+
+@media (prefers-reduced-motion: reduce) { [data-go="play"] { display: none; } }
 
 @media (max-width: 52rem) {
   html { scroll-padding-top: 4.5rem; }
@@ -122,10 +147,19 @@ legend { font-weight: 600; padding: 0 0.375rem; }
   main { padding: 1.5rem 1rem 4rem; }
   .tryit > div { padding: 1rem 0.75rem; }
   fieldset { padding: 0.25rem 0.5rem 0.5rem; }
-  #change-answer { top: 4.25rem; padding: 0.5rem 0.75rem; font-size: 1.0625rem; }
+  .tryit > .answer { top: 4.25rem; padding: 0.5rem 0.75rem; font-size: 1.0625rem; }
   th, td { padding-right: 0.5rem; }
   .path { grid-template-columns: minmax(0, 1fr); }
   .path li + li::before { left: 1rem; top: -0.875rem; content: "\2193" / ""; }
+  .map { gap: 0.25rem; }
+  .map li { border: 0; padding: 0; }
+  .map li + li::before { content: none; }
+  .map h3 { margin: 0; }
+  .panes .ideas { display: block; }
+  .panes .ideas :is(dt, dd) { display: inline; }
+  .panes .ideas dt::after { content: ":\A0"; }
+  .panes .ideas dd::after { content: "\A"; white-space: pre; }
+  .map button { display: inline-block; width: auto; min-height: 2rem; margin: 0.25rem 0.25rem 0 0; }
 }
 </style>
 </head>
@@ -143,12 +177,25 @@ legend { font-weight: 600; padding: 0 0.375rem; }
     <ul>
       <li><a href="#overview">What evalkit does</a></li>
       <li><a href="#run">The steps of one run</a></li>
+      <li><a href="#walkthrough">Follow one change</a></li>
     </ul>
     <p>Try it</p>
     <ul>
       <li><a href="#case">Does the case pass?</a></li>
       <li><a href="#change">What changed between two runs?</a></li>
       <li><a href="#exit">Which exit code?</a></li>
+    </ul>
+    <p>Look inside</p>
+    <ul>
+      <li><a href="#parts">The parts of evalkit</a></li>
+      <li><a href="#trial">The life of one trial</a></li>
+    </ul>
+    <p>Look it up</p>
+    <ul>
+      <li><a href="#commands">Commands</a></li>
+      <li><a href="#files">The files of a run</a></li>
+      <li><a href="#glossary">Glossary</a></li>
+      <li><a href="#more">Read more</a></li>
     </ul>
   </nav>
 </header>
@@ -229,6 +276,70 @@ legend { font-weight: 600; padding: 0 0.375rem; }
     <a href="https://github.com/malston/evalkit/blob/main/docs/guide.md#running-an-eval-with-one-command">docs/guide.md</a>.</footer>
 </section>
 
+<section id="walkthrough" aria-labelledby="walkthrough-title">
+  <h2 id="walkthrough-title">Follow one change</h2>
+  <p>Here is a change from start to end: a first run, the change, a second run, and what evalkit says about it. The numbers are
+    real. They come from an example in the repository. No AI model gave the answers: a small program stands in for one, and
+    the change is a second version of that program, as if you had changed the prompt.</p>
+  <div class="tryit pages" role="group" aria-label="One change, step by step">
+    <div class="controls">
+      <p class="row"><button type="button" data-go="back">Back</button><button type="button" data-go="next">Next</button>
+        <button type="button" data-go="play">Play</button></p>
+      <p class="answer" role="status"></p>
+    </div>
+    <div><ol class="panes">
+      <li><h3>The eval</h3>
+        <p>The task reads one line of a recipe and names the item to buy. There are <span data-fact="walk-cases">8</span>
+          cases. For the line <code data-fact="olive-input">olive oil, to fry</code>, the right item is
+          <code data-fact="olive-expected">olive oil</code>.</p>
+        <p>Two scorers grade each answer. The scorer <code>item</code> checks that it is the right item, and
+          <code>format</code> that the answer has the right form.</p></li>
+      <li><h3>The first run</h3>
+        <pre><code>RECIPES_OFFLINE=1 evalkit run examples/recipes.py</code></pre>
+        <p>The scorer <code>item</code> passed <strong data-fact="first-rate">7 of 8 (87.5%)</strong>:</p>
+        <ul class="grades" data-run="first"><li data-tone="good">flour: right</li><li data-tone="good">salt: right</li><li data-tone="bad">eggs: wrong</li><li data-tone="good">lemon: right</li><li data-tone="good">butter: right</li><li data-tone="good">chickpeas: right</li><li data-tone="good">garlic: right</li><li data-tone="good">olive-oil: right</li></ul>
+        <p>There is no earlier run to compare with. The exit code is <span data-fact="first-exit">0</span>: every check
+          passed.</p></li>
+      <li><h3>The change</h3>
+        <p>You want to fix the eggs. The first version keeps every word that is left after the amount and the unit, so it
+          answers “large eggs”. The second version keeps only the last word.</p>
+        <p>Nothing else changes. The cases and the scorers stay the same, so any difference comes from the new
+          version.</p></li>
+      <li><h3>The second run</h3>
+        <pre><code>RECIPES_OFFLINE=1 RECIPES_STUB=v2 evalkit run examples/recipes.py</code></pre>
+        <p>The scorer <code>item</code> passed <strong data-fact="second-rate">7 of 8 (87.5%)</strong>:</p>
+        <ul class="grades" data-run="second"><li data-tone="good">flour: right</li><li data-tone="good">salt: right</li><li data-tone="good">eggs: right</li><li data-tone="good">lemon: right</li><li data-tone="good">butter: right</li><li data-tone="good">chickpeas: right</li><li data-tone="good">garlic: right</li><li data-tone="bad">olive-oil: wrong</li></ul>
+        <p>That is the same number as before. If you saw only the number, you would think that the change did
+          nothing.</p></li>
+      <li><h3>The comparison</h3>
+        <p>evalkit takes the first run as the baseline. It is a run of the same eval with the same selection of cases, each
+          tried the same number of times, and it had no errors. The report opens with:
+          <strong data-fact="report-opening">Mixed. 1 case(s) improved and 1 regressed.</strong></p>
+        <div class="wide"><table>
+          <thead><tr><th scope="col">Case</th><th scope="col">First answer</th><th scope="col">Second answer</th>
+            <th scope="col">Result</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">eggs</th><td data-fact="eggs-first">large eggs</td><td data-fact="eggs-second">eggs</td>
+              <td data-tone="good">improved</td></tr>
+            <tr><th scope="row">olive-oil</th><td data-fact="olive-first">olive oil</td><td data-fact="olive-second">oil</td>
+              <td data-tone="bad">regressed</td></tr>
+          </tbody></table></div>
+        <p>Regressed means that a scorer passed the case before and fails it now. Improved is the reverse.</p></li>
+      <li><h3>Your decision</h3>
+        <p>The change fixed one line and broke another, and you know which. You can keep the first version, or work on the
+          second until it gets both right.</p>
+        <p>The exit code is <span data-fact="second-exit">0</span> again, because evalkit reports a regression but does not fail
+          the run for it. If you had added <code>--fail-on-regression</code> to the second command, it would have been
+          <span data-fact="flag-exit">1</span>.</p></li>
+    </ol></div>
+  </div>
+  <footer>Based on
+    <a href="https://github.com/malston/evalkit/blob/main/examples/recipes.py">examples/recipes.py</a> and
+    <a href="https://github.com/malston/evalkit/blob/main/docs/why-evalkit.md#a-worked-example-did-the-new-prompt-help">docs/why-evalkit.md</a>.
+    To run it yourself, <a href="https://github.com/malston/evalkit/blob/main/docs/guide.md#install">install evalkit</a> in a
+    clone of the repository.</footer>
+</section>
+
 <section id="case" aria-labelledby="case-title">
   <h2 id="case-title">Does the case pass?</h2>
   <p>A scorer says two things about an answer: a score from 0 to 1, and whether the answer passed. Each scorer has its own
@@ -271,10 +382,8 @@ legend { font-weight: 600; padding: 0 0.375rem; }
         <label>Case threshold <select name="threshold" id="case-threshold"><option value="0">0</option><option value="0.25">0.25</option><option value="0.5">0.5</option><option value="0.75">0.75</option><option value="1">1</option></select></label>
         <label><input type="checkbox" name="task-failed" id="task-failed"> The task failed, so there is no answer</label></p>
     </div>
-    <div>
-      <p class="answer" id="case-answer" role="status"></p>
-      <ul class="checks" id="case-checks"></ul>
-    </div>
+    <p class="answer" id="case-answer" role="status"></p>
+    <div><ul class="checks" id="case-checks"></ul></div>
   </div>
   <footer>Based on
     <a href="https://github.com/malston/evalkit/blob/main/src/evalkit/runner.py">src/evalkit/runner.py</a> and
@@ -406,10 +515,8 @@ legend { font-weight: 600; padding: 0 0.375rem; }
         <label><input type="checkbox" name="setup-mistake" id="exit-mistake"> The eval file sets a minimum for a scorer that does
           not exist</label></p>
     </div>
-    <div>
-      <p class="answer" id="exit-answer" role="status"></p>
-      <ul class="checks" id="exit-details"></ul>
-    </div>
+    <p class="answer" id="exit-answer" role="status"></p>
+    <div><ul class="checks" id="exit-details"></ul></div>
   </div>
   <footer>Based on
     <a href="https://github.com/malston/evalkit/blob/main/src/evalkit/cli.py">src/evalkit/cli.py</a>,
@@ -417,6 +524,305 @@ legend { font-weight: 600; padding: 0 0.375rem; }
     <a href="https://github.com/malston/evalkit/blob/main/src/evalkit/runner.py">src/evalkit/runner.py</a> and
     <a href="https://github.com/malston/evalkit/blob/main/docs/guide.md#exit-codes-and-thresholds">docs/guide.md</a>, which has
     every option.</footer>
+</section>
+
+<section id="parts" aria-labelledby="parts-title">
+  <h2 id="parts-title">The parts of evalkit</h2>
+  <p>evalkit is a folder of small Python files, and each has one job. They are shown here roughly in the order in which a
+    run needs them. Choose a file to see what it does.</p>
+  <div class="tryit pages" role="group" aria-label="The parts of evalkit">
+    <div class="controls">
+      <ol class="path map">
+        <li><h3>Start</h3><button type="button" data-go="part-cli">cli.py</button><button type="button" data-go="part-main">__main__.py</button></li>
+        <li><h3>Read the eval</h3><button type="button" data-go="part-spec">spec.py</button><button type="button" data-go="part-loaders">loaders.py</button><button type="button" data-go="part-dataset">dataset.py</button><button type="button" data-go="part-init">__init__.py</button></li>
+        <li><h3>Run and grade</h3><button type="button" data-go="part-runner">runner.py</button><button type="button" data-go="part-scorers">scorers.py</button><button type="button" data-go="part-judge">judge.py</button></li>
+        <li><h3>Compare and report</h3><button type="button" data-go="part-compare">compare.py</button><button type="button" data-go="part-trials">trials.py</button><button type="button" data-go="part-report">report.py</button></li>
+      </ol>
+      <p class="answer" role="status"></p>
+    </div>
+    <div><ul class="panes">
+      <li id="part-cli" data-module="cli.py"><h3>cli.py runs your command</h3>
+        <p>It holds the four commands that you can type. For <code>evalkit run</code> it calls the other parts in order,
+          picks the baseline, and sets the exit code.</p>
+        <dl class="ideas"><dt>Reads</dt><dd>What you type after <code>evalkit</code>, and the <code>run.json</code> of
+          earlier runs, to find the baseline.</dd>
+          <dt>Writes</dt><dd>The lines in your terminal, and the file <code>report.md</code>.</dd>
+          <dt>Read more</dt><dd><a href="https://github.com/malston/evalkit/blob/main/src/evalkit/cli.py">the code</a> and
+            <a href="https://github.com/malston/evalkit/blob/main/docs/guide.md#running-an-eval-with-one-command">running an
+            eval</a></dd></dl></li>
+      <li id="part-main" data-module="__main__.py"><h3>__main__.py starts evalkit from Python</h3>
+        <p>It lets you type <code>python -m evalkit</code> in place of <code>evalkit</code>. Both do the same.</p>
+        <dl class="ideas"><dt>Reads</dt><dd>Nothing itself. It hands over to <code>cli.py</code>.</dd>
+          <dt>Writes</dt><dd>Nothing itself.</dd>
+          <dt>Read more</dt><dd><a href="https://github.com/malston/evalkit/blob/main/src/evalkit/__main__.py">the
+            code</a></dd></dl></li>
+      <li id="part-spec" data-module="spec.py"><h3>spec.py finds the evals in your file</h3>
+        <p>It loads your Python file and collects the evals in it. After a run it checks each scorer against the minimum
+          that you set.</p>
+        <dl class="ideas"><dt>Reads</dt><dd>Your eval file, and the totals of a run.</dd>
+          <dt>Writes</dt><dd>No file. It hands on the evals, and the minimums that a run missed.</dd>
+          <dt>Read more</dt><dd><a href="https://github.com/malston/evalkit/blob/main/src/evalkit/spec.py">the code</a> and
+            <a href="https://github.com/malston/evalkit/blob/main/docs/guide.md#declare-an-eval">declaring an
+            eval</a></dd></dl></li>
+      <li id="part-loaders" data-module="loaders.py"><h3>loaders.py reads the files with the cases</h3>
+        <p>It turns a data file into cases. A bad row stops it with the name of the file and the place in it.</p>
+        <dl class="ideas"><dt>Reads</dt><dd>JSON, JSONL and CSV files.</dd>
+          <dt>Writes</dt><dd>The cases, for <code>dataset.py</code>. If your own code asks for it, also a JSONL file.</dd>
+          <dt>Read more</dt><dd><a href="https://github.com/malston/evalkit/blob/main/src/evalkit/loaders.py">the code</a>
+            and <a href="https://github.com/malston/evalkit/blob/main/docs/guide.md#the-parts">the parts</a></dd></dl></li>
+      <li id="part-dataset" data-module="dataset.py"><h3>dataset.py holds the cases</h3>
+        <p>It keeps the cases in order and picks some of them, for example by tag. It never opens a file.</p>
+        <dl class="ideas"><dt>Reads</dt><dd>The cases from <code>loaders.py</code>, or from your own code.</dd>
+          <dt>Writes</dt><dd>No file. It hands on the chosen cases, and a fingerprint: a code that changes when a case
+            changes.</dd>
+          <dt>Read more</dt><dd><a href="https://github.com/malston/evalkit/blob/main/src/evalkit/dataset.py">the code</a>
+            and <a href="https://github.com/malston/evalkit/blob/main/docs/guide.md#running-subsets-with-tags">choosing
+            cases with tags</a></dd></dl></li>
+      <li id="part-init" data-module="__init__.py"><h3>__init__.py lists what your code can import</h3>
+        <p>It gathers the names that an eval file needs, such as <code>Eval</code> and <code>ExactMatch</code>, so that you
+          can import them from <code>evalkit</code>.</p>
+        <dl class="ideas"><dt>Reads</dt><dd>The names from the other parts.</dd>
+          <dt>Writes</dt><dd>No file.</dd>
+          <dt>Read more</dt><dd><a href="https://github.com/malston/evalkit/blob/main/src/evalkit/__init__.py">the code</a>
+            and <a href="https://github.com/malston/evalkit/blob/main/docs/guide.md#a-first-run-in-python">a first run in
+            Python</a></dd></dl></li>
+      <li id="part-runner" data-module="runner.py"><h3>runner.py runs the task and the scorers</h3>
+        <p>It gives each case to the task and each answer to every scorer, and decides whether the case passes. It writes
+          down errors and goes on.</p>
+        <dl class="ideas"><dt>Reads</dt><dd>The cases, the task and the scorers. For a comparison, also the files of a saved
+          run.</dd>
+          <dt>Writes</dt><dd>The files <code>run.json</code> and <code>results.jsonl</code>.</dd>
+          <dt>Read more</dt><dd><a href="https://github.com/malston/evalkit/blob/main/src/evalkit/runner.py">the code</a>,
+            <a href="https://github.com/malston/evalkit/blob/main/docs/guide.md#when-a-case-passes">when a case passes</a>
+            and <a href="https://github.com/malston/evalkit/blob/main/docs/guide.md#when-things-go-wrong">when things go
+            wrong</a></dd></dl></li>
+      <li id="part-scorers" data-module="scorers.py"><h3>scorers.py grades an answer</h3>
+        <p>It has ready-made scorers, such as an exact match, and a way to make one from your own function.</p>
+        <dl class="ideas"><dt>Reads</dt><dd>One case and the answer to it.</dd>
+          <dt>Writes</dt><dd>No file. It hands on a score from 0 to 1, whether the answer passed, and a reason.</dd>
+          <dt>Read more</dt><dd><a href="https://github.com/malston/evalkit/blob/main/src/evalkit/scorers.py">the code</a>
+            and <a href="https://github.com/malston/evalkit/blob/main/docs/guide.md#the-parts">the parts</a></dd></dl></li>
+      <li id="part-judge" data-module="judge.py"><h3>judge.py asks an AI model to grade</h3>
+        <p>It is a scorer for answers that have no single right form. A model grades them by a description that you write,
+          and gives its reasons. No other part of evalkit uses the network.</p>
+        <dl class="ideas"><dt>Reads</dt><dd>One case and the answer to it. It sends both to the model.</dd>
+          <dt>Writes</dt><dd>No file. It hands on one score for each quality that you asked about, and an overall score.</dd>
+          <dt>Read more</dt><dd><a href="https://github.com/malston/evalkit/blob/main/src/evalkit/judge.py">the code</a> and
+            <a href="https://github.com/malston/evalkit/blob/main/docs/guide.md#llm-as-judge-continuous-multi-dimensional-scores">the judge</a></dd></dl></li>
+      <li id="part-compare" data-module="compare.py"><h3>compare.py finds what changed</h3>
+        <p>It matches the cases of two runs by their id, and lists which regressed, improved or moved within noise.</p>
+        <dl class="ideas"><dt>Reads</dt><dd>Two runs, and the minimums that were set for the newer one.</dd>
+          <dt>Writes</dt><dd>No file. It hands on the lists.</dd>
+          <dt>Read more</dt><dd><a href="https://github.com/malston/evalkit/blob/main/src/evalkit/compare.py">the code</a>
+            and <a href="https://github.com/malston/evalkit/blob/main/docs/guide.md#comparing-runs-with-trials">comparing
+            runs</a></dd></dl></li>
+      <li id="part-trials" data-module="trials.py"><h3>trials.py tells a change from chance</h3>
+        <p>It holds the arithmetic for cases that run several times: how far a count must move before it matters, and how
+          often a case passes every time.</p>
+        <dl class="ideas"><dt>Reads</dt><dd>Numbers of trials and passes.</dd>
+          <dt>Writes</dt><dd>No file. It hands on the result of the sum.</dd>
+          <dt>Read more</dt><dd><a href="https://github.com/malston/evalkit/blob/main/src/evalkit/trials.py">the code</a>
+            and <a href="https://github.com/malston/evalkit/blob/main/docs/why-evalkit.md#trials-and-flaky-cases">trials and
+            flaky cases</a></dd></dl></li>
+      <li id="part-report" data-module="report.py"><h3>report.py writes the text of the report</h3>
+        <p>A comparison opens with the verdict. Then come the numbers, and then the cases to look at. A report on one run
+          has no verdict.</p>
+        <dl class="ideas"><dt>Reads</dt><dd>One run, or a comparison of two.</dd>
+          <dt>Writes</dt><dd>The text of the report. <code>cli.py</code> saves or prints it.</dd>
+          <dt>Read more</dt><dd><a href="https://github.com/malston/evalkit/blob/main/src/evalkit/report.py">the code</a>
+            and <a href="https://github.com/malston/evalkit/blob/main/docs/guide.md#the-report">the
+            report</a></dd></dl></li>
+    </ul></div>
+  </div>
+  <footer>Based on the files themselves, in
+    <a href="https://github.com/malston/evalkit/blob/main/src/evalkit/__init__.py">src/evalkit</a>, and on
+    <a href="https://github.com/malston/evalkit/blob/main/SPEC.md#what-is-built">SPEC.md</a>, which says exactly what each
+    part does.</footer>
+</section>
+
+<section id="trial" aria-labelledby="trial-title">
+  <h2 id="trial-title">The life of one trial</h2>
+  <p>A trial is one try of one case. This is what happens to it during <code>evalkit run</code>, from its place in the queue
+    to its line in the results.</p>
+  <div class="tryit pages" role="group" aria-label="One trial, step by step">
+    <div class="controls">
+      <p class="row"><button type="button" data-go="back">Back</button><button type="button" data-go="next">Next</button></p>
+      <p class="answer" role="status"></p>
+    </div>
+    <div><ol class="panes">
+      <li><h3>It waits for a free place</h3>
+        <p>evalkit works on at most <span data-fact="default-concurrency">8</span> trials at the same time, unless you set
+          another number. The trials of all cases wait in one queue.</p>
+        <p>A trial keeps its place until it is graded. Then the next one starts.</p></li>
+      <li><h3>The task runs</h3>
+        <p>The task gets the input of the case. If it returns an answer, the next two steps are skipped, and the answer goes
+          to the scorers.</p>
+        <p>You can set a time limit. A task that takes longer has failed, just like a task that ends in an error. An
+          ordinary Python function can't be stopped from outside, so it runs on in the background. The trial goes on
+          without it, but the command can only end when the function has ended.</p></li>
+      <li><h3>The task failed: try again?</h3>
+        <p>You can allow retries for problems that pass, such as a lost connection. Unless you do, there are
+          <span data-fact="default-retries">0</span>. evalkit waits <span data-fact="first-wait">1</span> second before the
+          first retry, and twice as long before each further one. The time limit starts again each time.</p>
+        <p>Your task can also say that a retry is no use, for example when a password is missing. Then there is none.
+          However many retries there are, it is still one trial.</p></li>
+      <li><h3>No answer in the end</h3>
+        <p>If the last try fails too, evalkit writes down its error. The scorers are not asked: each score is 0, and the
+          trial has failed.</p>
+        <p>The other trials go on. One failure does not stop the run.</p></li>
+      <li><h3>The scorers grade the answer</h3>
+        <p>Every scorer gets the case and the answer, and none of them sees what another one says.</p>
+        <p>A scorer can fail too, for example when it asks an AI model and gets no reply. If it ends in an error, evalkit
+          writes the error down, and that scorer gives a 0. The other scores stay as they are.</p></li>
+      <li><h3>The verdict</h3>
+        <p>The scores decide whether the trial passes. You can try that rule in <a href="#case">Does the case pass?</a></p>
+        <p>An error in a scorer does not fail the trial by itself. Its 0 counts like any other 0. The trial also counts
+          as one with an error when evalkit checks the <a href="#exit">error limit</a> of the run.</p></li>
+      <li><h3>The result is saved with all the others</h3>
+        <p>evalkit keeps the result in memory until the last trial has ended. Then <code>results.jsonl</code> gets one line
+          for each trial, in the order of the cases and not in the order in which they ended.</p>
+        <p>From the results come the totals, the comparison with an earlier run, and the report.</p></li>
+    </ol></div>
+  </div>
+  <footer>Based on <a href="https://github.com/malston/evalkit/blob/main/src/evalkit/runner.py">src/evalkit/runner.py</a>,
+    <a href="https://github.com/malston/evalkit/blob/main/docs/guide.md#when-things-go-wrong">docs/guide.md</a> and its
+    <a href="https://github.com/malston/evalkit/blob/main/docs/guide.md#notes">notes</a>.</footer>
+</section>
+
+<section id="commands" aria-labelledby="commands-title">
+  <h2 id="commands-title">Commands</h2>
+  <div class="wide"><table class="options">
+    <thead><tr><th scope="col">Command</th><th scope="col">What it does</th></tr></thead>
+    <tbody>
+      <tr><th scope="row"><code data-command>evalkit run FILE</code></th><td>Runs the evals in a file, saves the results and
+        compares them with an earlier run.</td></tr>
+      <tr><th scope="row"><code data-command>evalkit compare BASELINE CANDIDATE</code></th><td>Compares two saved runs. Give
+        it the folder of each, the older one first.</td></tr>
+      <tr><th scope="row"><code data-command>evalkit report RUN</code></th><td>Prints the report on one saved run. Give it
+        the folder of the run.</td></tr>
+      <tr><th scope="row"><code data-command>evalkit list FILE</code></th><td>Shows the evals in a file, with their scorers
+        and cases. It runs no task.</td></tr>
+    </tbody>
+  </table></div>
+  <p>The <a href="#exit">exit codes</a> mean the same for every command. <code>evalkit compare</code> checks something only
+    when you add <code data-option="compare">--fail-on-regression</code>, and with <code data-option="compare">-o, --output
+    FILE</code> it writes the report to a file. The other two never check the answers.</p>
+  <h3>Options of evalkit run</h3>
+  <div class="wide"><table class="options">
+    <thead><tr><th scope="col">Option</th><th scope="col">What it sets</th></tr></thead>
+    <tbody>
+      <tr><th scope="rowgroup" colspan="2" class="group">Which cases</th></tr>
+      <tr><th scope="row"><code data-option="run">-e, --eval NAME</code></th><td>Only this eval, when the file holds
+        several.</td></tr>
+      <tr><th scope="row"><code data-option="run">-t, --tag TAG</code></th><td>Only the cases with this tag. Give it more
+        than once for the cases with any of the tags.</td></tr>
+      <tr><th scope="row"><code data-option="run">--all-tags</code></th><td>Only the cases that have all the tags that you
+        gave.</td></tr>
+      <tr><th scope="row"><code data-option="run">-x, --exclude-tag TAG</code></th><td>Leave out the cases with this
+        tag.</td></tr>
+      <tr><th scope="row"><code data-option="run">-s, --subset NAME</code></th><td>A selection of cases that has a name in
+        the eval file.</td></tr>
+      <tr><th scope="row"><code data-option="run">--limit N</code></th><td>Only the first N cases.</td></tr>
+      <tr><th scope="row"><code data-option="run">--sample N</code></th><td>N cases chosen at random, but the same ones each
+        time.</td></tr>
+      <tr><th scope="row"><code data-option="run">--seed N</code></th><td>Another number gives <code>--sample</code> another
+        choice.</td></tr>
+    </tbody>
+    <tbody>
+      <tr><th scope="rowgroup" colspan="2" class="group">How to run them</th></tr>
+      <tr><th scope="row"><code data-option="run">--trials N</code></th><td>Try each case N times.</td></tr>
+      <tr><th scope="row"><code data-option="run">-j, --concurrency N</code></th><td>How many trials run at the same
+        time.</td></tr>
+      <tr><th scope="row"><code data-option="run">-o, --out FOLDER</code></th><td>Where to save the results.</td></tr>
+      <tr><th scope="row"><code data-option="run">-q, --quiet</code></th><td>Do not show how far the run is.</td></tr>
+    </tbody>
+    <tbody>
+      <tr><th scope="rowgroup" colspan="2" class="group">What to compare with</th></tr>
+      <tr><th scope="row"><code data-option="run">-b, --baseline FOLDER</code></th><td>This saved run, and not the one that
+        evalkit would choose.</td></tr>
+      <tr><th scope="row"><code data-option="run">--no-baseline</code></th><td>No earlier run.</td></tr>
+    </tbody>
+    <tbody>
+      <tr><th scope="rowgroup" colspan="2" class="group">What fails the run</th></tr>
+      <tr><th scope="row"><code data-option="run">--fail-under SCORER=RATE</code></th><td>A pass rate of this scorer below
+        this one. <code>SCORER:pass^k=RATE</code> does the same for pass^k.</td></tr>
+      <tr><th scope="row"><code data-option="run">--max-error-rate RATE</code></th><td>A larger share of trials with an
+        error than this.</td></tr>
+      <tr><th scope="row"><code data-option="run">--fail-on-regression</code></th><td>A case that regressed, or a drop that
+        the suite check found.</td></tr>
+    </tbody>
+  </table></div>
+  <p><code>--help</code> after a command lists its options, and <code data-option="evalkit">--version</code> after
+    <code>evalkit</code> alone prints the version.</p>
+  <footer>Based on <a href="https://github.com/malston/evalkit/blob/main/src/evalkit/cli.py">src/evalkit/cli.py</a> and
+    <a href="https://github.com/malston/evalkit/blob/main/SPEC.md#commands">SPEC.md</a>.
+    <a href="https://github.com/malston/evalkit/blob/main/docs/guide.md#exit-codes-and-thresholds">docs/guide.md</a> has
+    more on the options that fail a run.</footer>
+</section>
+
+<section id="files" aria-labelledby="files-title">
+  <h2 id="files-title">The files of a run</h2>
+  <p>Each run gets a new folder, so earlier runs stay as they are. It is
+    <code><span data-fact="default-folder">runs</span>/EVAL/RUN</code>, with the name of the eval, and a name for the run
+    that starts with its date and time. You can choose another place than <code>runs</code> with <code>--out</code>.</p>
+  <div class="wide"><table class="options">
+    <thead><tr><th scope="col">File</th><th scope="col">What is in it</th></tr></thead>
+    <tbody>
+      <tr><th scope="row"><code data-file>run.json</code></th><td>The settings of the run, and the totals for each
+        scorer.</td></tr>
+      <tr><th scope="row"><code data-file>results.jsonl</code></th><td>One line for each trial: the input, the answer, every
+        score with its reason, and the error if there was one.</td></tr>
+      <tr><th scope="row"><code data-file>report.md</code></th><td>The report for you to read. It is a text file in
+        Markdown.</td></tr>
+    </tbody>
+  </table></div>
+  <footer>Based on <a href="https://github.com/malston/evalkit/blob/main/src/evalkit/runner.py">src/evalkit/runner.py</a>,
+    <a href="https://github.com/malston/evalkit/blob/main/src/evalkit/cli.py">src/evalkit/cli.py</a> and
+    <a href="https://github.com/malston/evalkit/blob/main/docs/guide.md#run-folders-and-baselines">docs/guide.md</a>. Here
+    is <a href="https://github.com/malston/evalkit/blob/main/examples/example-comparison-report.md">a report</a> to look
+    at.</footer>
+</section>
+
+<section id="glossary" aria-labelledby="glossary-title">
+  <h2 id="glossary-title">Glossary</h2>
+  <p>Case, task, scorer, eval and run are explained in <a href="#overview">What evalkit does</a>.</p>
+  <dl class="ideas">
+    <dt>Baseline</dt><dd>The earlier run that a new run is compared with. <a href="#run">The steps of one run</a> say how
+      evalkit picks it.</dd>
+    <dt>Candidate</dt><dd>The new run in a comparison. The report uses this word.</dd>
+    <dt>Case threshold</dt><dd>The lowest average score with which a <a href="#case">case passes</a>.</dd>
+    <dt>Dataset</dt><dd>The list of all cases of an eval.</dd>
+    <dt>Exit code</dt><dd>The number that tells a script <a href="#exit">how a command ended</a>.</dd>
+    <dt>Flaky</dt><dd>Said of a case that passes some of its trials and fails others.</dd>
+    <dt>Improvement</dt><dd>A case that a scorer passes more often than in the baseline, <a href="#change">by enough to
+      count</a>.</dd>
+    <dt>Judge</dt><dd>A scorer that asks an AI model to grade the answer.</dd>
+    <dt>Noise margin</dt><dd>How far the number of passes must move before a comparison counts it.</dd>
+    <dt>pass@k</dt><dd>The share of cases that passed at least one of their trials.</dd>
+    <dt>pass^k</dt><dd>The share of cases that passed every one of their trials.</dd>
+    <dt>Regression</dt><dd>A case that a scorer passes less often than in the baseline, <a href="#change">by enough to
+      count</a>.</dd>
+    <dt>Required</dt><dd>Said of a scorer: a case fails when this scorer fails it, whatever the average.</dd>
+    <dt>Subset</dt><dd>A selection of cases by tag that has a name, so that everybody runs the same one.</dd>
+    <dt>Tag</dt><dd>A label on a case, to choose cases by.</dd>
+    <dt>Trial</dt><dd>One try of one case. Here is <a href="#trial">the life of one</a>.</dd>
+  </dl>
+  <footer>Based on
+    <a href="https://github.com/malston/evalkit/blob/main/docs/why-evalkit.md#glossary">docs/why-evalkit.md</a>, which has a
+    few more words.</footer>
+</section>
+
+<section id="more" aria-labelledby="more-title">
+  <h2 id="more-title">Read more</h2>
+  <ul>
+    <li><a href="https://github.com/malston/evalkit/blob/main/docs/why-evalkit.md">Why evalkit</a>: the ideas behind it, and
+      the reasons for its design.</li>
+    <li><a href="https://github.com/malston/evalkit/blob/main/docs/guide.md">Guide</a>: how to use evalkit, from the first
+      run to every part.</li>
+    <li><a href="https://github.com/malston/evalkit/blob/main/SPEC.md">Spec</a>: exactly what each part does.</li>
+    <li><a href="https://github.com/malston/evalkit/blob/main/exercises/README.md">Exercises</a>: three to do yourself.</li>
+  </ul>
+  <footer>Based on <a href="https://github.com/malston/evalkit/blob/main/README.md#learn-more">README.md</a>.</footer>
 </section>
 
 </main>
@@ -557,6 +963,51 @@ const openMenu = (open) => {
 root.classList.add("js");
 byId("menu-button").addEventListener("click", () => openMenu(!menu.classList.contains("open")));
 menu.addEventListener("click", (event) => { if (event.target.closest("a")) openMenu(false); });
+
+// ---- parts that show one pane at a time ----
+const calm = matchMedia("(prefers-reduced-motion: reduce)");
+for (const box of document.querySelectorAll(".pages")) {
+  const panes = [...box.querySelectorAll(".panes > li")], last = panes.length - 1;
+  const button = (go) => box.querySelector(`[data-go="${go}"]`);
+  let now = 0, timer = null;
+
+  function show(index) {
+    now = index;
+    panes.forEach((pane, i) => pane.classList.toggle("now", i === now));
+    const title = panes[now].querySelector("h3").textContent;
+    say(box.querySelector("[role=status]"), button("next") ? `Step ${now + 1} of ${panes.length}: ${title}` : title);
+    button("back")?.setAttribute("aria-disabled", now === 0);
+    button("next")?.setAttribute("aria-disabled", now === last);
+    for (const pane of panes) button(pane.id)?.setAttribute("aria-current", pane === panes[now]);
+  }
+  function pause() {
+    clearTimeout(timer);
+    timer = null;
+    if (button("play")) button("play").textContent = "Play";
+  }
+  // Each step stays for as long as it takes to read.
+  function play() {
+    if (now === last || calm.matches) return pause();
+    const words = panes[now].textContent.split(/\s+/).length;
+    timer = setTimeout(() => { show(now + 1); play(); }, 2000 + 300 * words);
+    button("play").textContent = "Pause";
+  }
+  box.addEventListener("click", (event) => {
+    const go = event.target.closest("[data-go]")?.dataset.go;
+    if (!go) return;
+    const playing = timer !== null;
+    pause();
+    if (go === "back") show(Math.max(now - 1, 0));
+    if (go === "next") show(Math.min(now + 1, last));
+    if (byId(go)) show(panes.indexOf(byId(go)));
+    if (go === "play" && !playing) {
+      show(now === last ? 0 : now + 1);
+      play();
+    }
+    box.scrollIntoView({ block: "nearest" });
+  });
+  show(0);
+}
 
 // ---- the parts to try: read the controls, ask the rules, show the answer ----
 const fact = (name) => document.querySelector(`[data-fact="${name}"]`).textContent;
