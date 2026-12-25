@@ -175,20 +175,12 @@ def test_every_link_out_of_the_page_leads_to_a_file_in_the_repo(page):
 
 # ---- its facts are evalkit's ---------------------------------------------
 
-@pytest.fixture(scope="module")
-def walk(page, tmp_path_factory):
-    """(exit code, run, folder) of each command in the walkthrough, run as the page prints it, and then of the
-    last one again with --fail-on-regression."""
-    clone = tmp_path_factory.mktemp("clone")
+def run_in_a_clone(commands, clone):
+    """(exit code, run, folder) of each command, run one after the other in a new copy of the examples."""
     shutil.copytree(REPO / "examples", clone / "examples", ignore=shutil.ignore_patterns("__pycache__"))
-    commands = [shlex.split(e.text) for e in page.all("pre")]
-    commands.append([*commands[-1], "--fail-on-regression", "--baseline"])
     done = []
-    for words in commands:
+    for words in map(shlex.split, commands):
         settings = dict(word.split("=") for word in words[:words.index("evalkit")])
-        args = words[words.index("evalkit") + 1:]
-        if args[-1] == "--baseline":
-            args.append(str(done[0][1]))
         with pytest.MonkeyPatch.context() as patch, contextlib.redirect_stdout(io.StringIO()), \
                 contextlib.redirect_stderr(io.StringIO()):
             patch.chdir(clone)
@@ -196,9 +188,19 @@ def walk(page, tmp_path_factory):
             patch.delenv("RECIPES_STUB", raising=False)
             for name, value in settings.items():
                 patch.setenv(name, value)
-            code = main(args)
-        done.append((code, max((clone / "runs" / "recipes").iterdir())))
-    return [(code, RunResult.load(folder), folder) for code, folder in done]
+            code = main(words[words.index("evalkit") + 1:])
+        folder = max((clone / "runs" / "recipes").iterdir())
+        done.append((code, RunResult.load(folder), folder))
+    return done
+
+
+@pytest.fixture(scope="module")
+def walk(page, tmp_path_factory):
+    """What the two commands of the walkthrough give, as the page prints them, and then what the second one gives
+    when it had --fail-on-regression from the start."""
+    first, second = [e.text for e in page.all("pre")]
+    with_flag = run_in_a_clone([first, f"{second} --fail-on-regression"], tmp_path_factory.mktemp("clone"))
+    return [*run_in_a_clone([first, second], tmp_path_factory.mktemp("clone")), with_flag[-1]]
 
 
 def walkthrough_facts(walk):

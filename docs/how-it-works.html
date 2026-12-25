@@ -329,7 +329,7 @@ button[aria-current="true"] { background: var(--accent); color: var(--on-accent)
         <p>The change fixed one line and broke another, and you know which. You can keep the first version, or work on the
           second until it gets both right.</p>
         <p>The exit code is <span data-fact="second-exit">0</span> again, because evalkit reports a regression but does not fail
-          the run for it. With <code>--fail-on-regression</code> at the end of the second command, it is
+          the run for it. If you had added <code>--fail-on-regression</code> to the second command, it would have been
           <span data-fact="flag-exit">1</span>.</p></li>
     </ol></div>
   </div>
