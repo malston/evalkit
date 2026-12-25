@@ -216,7 +216,8 @@ def walkthrough_facts(walk):
     assert (better.id, worse.id) == ("eggs", "olive-oil")
     [olive_oil] = [r.example for r in first if r.example.id == "olive-oil"]
     return {
-        "default-folder": folder.parts[-3], "walk-cases": f"{len(first)}", "olive-input": olive_oil.input, "olive-expected": olive_oil.expected,
+        "default-folder": folder.parts[-3], "walk-cases": f"{len(first)}",
+        "olive-input": olive_oil.input, "olive-expected": olive_oil.expected,
         "first-rate": rate(first), "first-exit": f"{first_code}",
         "second-rate": rate(second), "second-exit": f"{second_code}", "flag-exit": f"{flag_code}",
         "eggs-first": answers(first)["eggs"], "eggs-second": answers(second)["eggs"],
@@ -275,7 +276,9 @@ def test_the_files_of_a_run_are_those_that_a_run_writes(page, walk):
     assert sorted(e.text for e in page.elements if "data-file" in e.attrs) == sorted(f.name for f in folder.iterdir())
 
 
-def test_the_commands_and_their_options_are_those_of_evalkit(page, capsys):
+def test_the_commands_and_their_options_are_those_of_evalkit(page, capsys, monkeypatch):
+    monkeypatch.setenv("PYTHON_COLORS", "0")  # from Python 3.14 on, FORCE_COLOR would color the help
+
     def ask_help(*command):
         with pytest.raises(SystemExit):
             main([*command, "--help"])
