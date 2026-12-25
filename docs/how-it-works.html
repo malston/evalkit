@@ -92,11 +92,14 @@ input[type="checkbox"] { width: 1.25rem; height: 1.25rem; accent-color: var(--ac
 [data-tone="good"]::before { content: "+" / ""; }
 [data-tone="bad"]::before { content: "\2212" / ""; }
 [data-tone="unsure"]::before { content: "~" / ""; }
+.codes { margin: 0 0 1rem; max-width: 44rem; }
+.codes th, .codes td { border-bottom: 1px solid var(--line); vertical-align: top; }
+.codes td:first-child { font: 600 1.25rem var(--mono); }
 .examples { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0 0 1rem; }
 fieldset { border: 1px solid var(--line); border-radius: 4px; margin: 0 0 1rem; padding: 0.25rem 1rem 0.5rem; min-width: 0; }
 legend { font-weight: 600; padding: 0 0.375rem; }
-.slides { display: grid; grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr)); gap: 0 2rem; }
-.slide { display: grid; grid-template-columns: 8.5rem minmax(4rem, 1fr) 4.5rem; gap: 0.5rem; align-items: center;
+.slides { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(17rem, 100%), 1fr)); gap: 0 2rem; }
+.slide { display: grid; grid-template-columns: minmax(5.5rem, 8.5rem) minmax(3rem, 1fr) 4.5rem; gap: 0.5rem; align-items: center;
   margin: 0; min-height: 2.25rem; }
 .slide input { width: 100%; accent-color: var(--accent); }
 /* This part is taller than a window, so its answer line stays at the edge when it would be out of view. The margins keep
@@ -118,6 +121,8 @@ legend { font-weight: 600; padding: 0 0.375rem; }
   .js .side nav:not(.open) { display: none; }
   main { padding: 1.5rem 1rem 4rem; }
   .tryit > div { padding: 1rem 0.75rem; }
+  fieldset { padding: 0.25rem 0.5rem 0.5rem; }
+  #change-answer { top: 4.25rem; padding: 0.5rem 0.75rem; font-size: 1.0625rem; }
   th, td { padding-right: 0.5rem; }
   .path { grid-template-columns: minmax(0, 1fr); }
   .path li + li::before { left: 1rem; top: -0.875rem; content: "\2193" / ""; }
@@ -143,6 +148,7 @@ legend { font-weight: 600; padding: 0 0.375rem; }
     <ul>
       <li><a href="#case">Does the case pass?</a></li>
       <li><a href="#change">What changed between two runs?</a></li>
+      <li><a href="#exit">Which exit code?</a></li>
     </ul>
   </nav>
 </header>
@@ -306,8 +312,8 @@ legend { font-weight: 600; padding: 0 0.375rem; }
         <button type="button" data-example="errors">Errors in the new run</button>
       </p>
       <div class="slides">
-        <p class="slide"><label for="change-trials">Trials per case</label><input type="range" id="change-trials" name="trials" min="1" max="10" value="5"><output for="change-trials"></output></p>
-        <p class="slide"><label for="change-count">Number of cases</label><input type="range" id="change-count" name="case-count" min="1" max="4" value="3"><output for="change-count"></output></p>
+        <p class="slide"><label for="change-trials">Trials per case</label><input type="range" id="change-trials" name="trials" min="1" max="10" value="5"><span></span></p>
+        <p class="slide"><label for="change-count">Number of cases</label><input type="range" id="change-count" name="case-count" min="1" max="4" value="3"><span></span></p>
       </div>
       <p class="row"><label><input type="checkbox" name="must-always-pass" id="change-always"> This scorer must always
         pass</label></p>
@@ -316,28 +322,28 @@ legend { font-weight: 600; padding: 0 0.375rem; }
     <div><ul class="checks" id="change-details"></ul></div>
     <div role="group" aria-label="The cases">
       <fieldset id="change-a"><legend>Case A</legend><div class="slides">
-        <p class="slide"><label for="a-before-passed">Baseline, passed</label><input type="range" id="a-before-passed" name="before-passed" min="0" max="10" value="5"><output for="a-before-passed"></output></p>
-        <p class="slide"><label for="a-after-passed">New run, passed</label><input type="range" id="a-after-passed" name="after-passed" min="0" max="10" value="2"><output for="a-after-passed"></output></p>
-        <p class="slide"><label for="a-before-errored">Baseline, errored</label><input type="range" id="a-before-errored" name="before-errored" min="0" max="10" value="0"><output for="a-before-errored"></output></p>
-        <p class="slide"><label for="a-after-errored">New run, errored</label><input type="range" id="a-after-errored" name="after-errored" min="0" max="10" value="0"><output for="a-after-errored"></output></p>
+        <p class="slide"><label for="a-before-passed">Baseline, passed</label><input type="range" id="a-before-passed" name="before-passed" min="0" max="10" value="5"><span></span></p>
+        <p class="slide"><label for="a-after-passed">New run, passed</label><input type="range" id="a-after-passed" name="after-passed" min="0" max="10" value="2"><span></span></p>
+        <p class="slide"><label for="a-before-errored">Baseline, errored</label><input type="range" id="a-before-errored" name="before-errored" min="0" max="10" value="0"><span></span></p>
+        <p class="slide"><label for="a-after-errored">New run, errored</label><input type="range" id="a-after-errored" name="after-errored" min="0" max="10" value="0"><span></span></p>
       </div></fieldset>
       <fieldset id="change-b"><legend>Case B</legend><div class="slides">
-        <p class="slide"><label for="b-before-passed">Baseline, passed</label><input type="range" id="b-before-passed" name="before-passed" min="0" max="10" value="3"><output for="b-before-passed"></output></p>
-        <p class="slide"><label for="b-after-passed">New run, passed</label><input type="range" id="b-after-passed" name="after-passed" min="0" max="10" value="4"><output for="b-after-passed"></output></p>
-        <p class="slide"><label for="b-before-errored">Baseline, errored</label><input type="range" id="b-before-errored" name="before-errored" min="0" max="10" value="0"><output for="b-before-errored"></output></p>
-        <p class="slide"><label for="b-after-errored">New run, errored</label><input type="range" id="b-after-errored" name="after-errored" min="0" max="10" value="0"><output for="b-after-errored"></output></p>
+        <p class="slide"><label for="b-before-passed">Baseline, passed</label><input type="range" id="b-before-passed" name="before-passed" min="0" max="10" value="3"><span></span></p>
+        <p class="slide"><label for="b-after-passed">New run, passed</label><input type="range" id="b-after-passed" name="after-passed" min="0" max="10" value="4"><span></span></p>
+        <p class="slide"><label for="b-before-errored">Baseline, errored</label><input type="range" id="b-before-errored" name="before-errored" min="0" max="10" value="0"><span></span></p>
+        <p class="slide"><label for="b-after-errored">New run, errored</label><input type="range" id="b-after-errored" name="after-errored" min="0" max="10" value="0"><span></span></p>
       </div></fieldset>
       <fieldset id="change-c"><legend>Case C</legend><div class="slides">
-        <p class="slide"><label for="c-before-passed">Baseline, passed</label><input type="range" id="c-before-passed" name="before-passed" min="0" max="10" value="5"><output for="c-before-passed"></output></p>
-        <p class="slide"><label for="c-after-passed">New run, passed</label><input type="range" id="c-after-passed" name="after-passed" min="0" max="10" value="5"><output for="c-after-passed"></output></p>
-        <p class="slide"><label for="c-before-errored">Baseline, errored</label><input type="range" id="c-before-errored" name="before-errored" min="0" max="10" value="0"><output for="c-before-errored"></output></p>
-        <p class="slide"><label for="c-after-errored">New run, errored</label><input type="range" id="c-after-errored" name="after-errored" min="0" max="10" value="0"><output for="c-after-errored"></output></p>
+        <p class="slide"><label for="c-before-passed">Baseline, passed</label><input type="range" id="c-before-passed" name="before-passed" min="0" max="10" value="5"><span></span></p>
+        <p class="slide"><label for="c-after-passed">New run, passed</label><input type="range" id="c-after-passed" name="after-passed" min="0" max="10" value="5"><span></span></p>
+        <p class="slide"><label for="c-before-errored">Baseline, errored</label><input type="range" id="c-before-errored" name="before-errored" min="0" max="10" value="0"><span></span></p>
+        <p class="slide"><label for="c-after-errored">New run, errored</label><input type="range" id="c-after-errored" name="after-errored" min="0" max="10" value="0"><span></span></p>
       </div></fieldset>
       <fieldset id="change-d"><legend>Case D</legend><div class="slides">
-        <p class="slide"><label for="d-before-passed">Baseline, passed</label><input type="range" id="d-before-passed" name="before-passed" min="0" max="10" value="5"><output for="d-before-passed"></output></p>
-        <p class="slide"><label for="d-after-passed">New run, passed</label><input type="range" id="d-after-passed" name="after-passed" min="0" max="10" value="5"><output for="d-after-passed"></output></p>
-        <p class="slide"><label for="d-before-errored">Baseline, errored</label><input type="range" id="d-before-errored" name="before-errored" min="0" max="10" value="0"><output for="d-before-errored"></output></p>
-        <p class="slide"><label for="d-after-errored">New run, errored</label><input type="range" id="d-after-errored" name="after-errored" min="0" max="10" value="0"><output for="d-after-errored"></output></p>
+        <p class="slide"><label for="d-before-passed">Baseline, passed</label><input type="range" id="d-before-passed" name="before-passed" min="0" max="10" value="5"><span></span></p>
+        <p class="slide"><label for="d-after-passed">New run, passed</label><input type="range" id="d-after-passed" name="after-passed" min="0" max="10" value="5"><span></span></p>
+        <p class="slide"><label for="d-before-errored">Baseline, errored</label><input type="range" id="d-before-errored" name="before-errored" min="0" max="10" value="0"><span></span></p>
+        <p class="slide"><label for="d-after-errored">New run, errored</label><input type="range" id="d-after-errored" name="after-errored" min="0" max="10" value="0"><span></span></p>
       </div></fieldset>
     </div>
   </div>
@@ -348,6 +354,69 @@ legend { font-weight: 600; padding: 0 0.375rem; }
     <a href="https://github.com/malston/evalkit/blob/main/docs/guide.md#comparing-runs-with-trials">docs/guide.md</a>. Why
     chance matters is in
     <a href="https://github.com/malston/evalkit/blob/main/docs/why-evalkit.md#trials-and-flaky-cases">docs/why-evalkit.md</a>.</footer>
+</section>
+
+<section id="exit" aria-labelledby="exit-title">
+  <h2 id="exit-title">Which exit code?</h2>
+  <p>Every command leaves a number behind when it ends, its <strong>exit code</strong>. A script can read it to decide whether
+    to go on, for example whether a change may be released.</p>
+  <table class="codes">
+    <thead><tr><th scope="col">Code</th><th scope="col">What <code>evalkit run</code> says with it</th></tr></thead>
+    <tbody>
+      <tr><td data-fact="exit-ok">0</td><td>Every check passed.</td></tr>
+      <tr><td data-fact="exit-fail">1</td><td>At least one check failed. The report and the terminal name each one.</td></tr>
+      <tr><td data-fact="exit-usage">2</td><td>Something is set up wrong, such as a misspelled name in the eval file. It says
+        nothing about the quality of the answers.</td></tr>
+    </tbody>
+  </table>
+  <p>These are the checks:</p>
+  <ul>
+    <li><strong>Errors.</strong> The run fails when the share of trials with an error is above the limit, which is
+      <span data-fact="default-error-limit">5%</span> unless you change it. It also fails, at any limit, when the task failed
+      every time.</li>
+    <li><strong>Your minimums.</strong> You can set a lowest <strong>pass rate</strong> for a scorer: the share of all trials
+      that passed. You can also set a lowest <strong>pass^k</strong>: the share of cases that passed every one of their
+      trials. The run fails below either. Without a minimum, wrong answers fail the run only as a
+      regression, which is the next check.</li>
+    <li><strong>Regressions.</strong> A case that regressed, or a drop that the suite check found, fails the run only when
+      you add <code>--fail-on-regression</code> to the command.</li>
+  </ul>
+  <div class="tryit" id="exit-try">
+    <div role="group" aria-label="One run with one scorer">
+      <p class="madeup">Made-up numbers: no run gave them. The page hands out the errors first and then the wrong answers, one to
+        each case in turn. An error here is a task that failed. An error in a scorer counts for the limit too.</p>
+      <p class="examples">
+        <button type="button" data-example="one-in-20">1 error in 20 cases</button>
+        <button type="button" data-example="one-in-19">1 error in 19 cases</button>
+        <button type="button" data-example="one-lost">One lost trial, pass^k at 100%</button>
+        <button type="button" data-example="all-drop">Every case drops a little</button>
+      </p>
+      <div class="slides">
+        <p class="slide"><label for="exit-cases">Number of cases</label><input type="range" id="exit-cases" name="exit-cases" min="1" max="20" value="10"><span></span></p>
+        <p class="slide"><label for="exit-trials">Trials per case</label><input type="range" id="exit-trials" name="exit-trials" min="1" max="5" value="1"><span></span></p>
+        <p class="slide"><label for="exit-wrong">Wrong answers</label><input type="range" id="exit-wrong" name="wrong" min="0" max="100" value="1"><span></span></p>
+        <p class="slide"><label for="exit-errored">Errors</label><input type="range" id="exit-errored" name="exit-errored" min="0" max="100" value="0"><span></span></p>
+      </div>
+      <p class="row"><label>Error limit <select name="error-limit" id="exit-limit"><option value="0">0%</option><option value="0.05">5%</option><option value="0.1">10%</option><option value="0.25">25%</option><option value="0.5">50%</option><option value="1">100%</option></select></label>
+        <label>Lowest pass rate <select name="pass-rate" id="exit-rate"><option value="null">none</option><option value="0.5">50%</option><option value="0.75">75%</option><option value="0.8">80%</option><option value="0.9" selected>90%</option><option value="0.95">95%</option><option value="1">100%</option></select></label>
+        <label>Lowest pass^k <select name="pass-hat-k" id="exit-hat-k"><option value="null">none</option><option value="0.5">50%</option><option value="0.75">75%</option><option value="0.8">80%</option><option value="0.9">90%</option><option value="0.95">95%</option><option value="1">100%</option></select></label></p>
+      <p class="row"><label><input type="checkbox" name="baseline" id="exit-baseline"> Compare with an earlier run in which every
+          trial passed</label>
+        <label><input type="checkbox" name="fail-on-regression" id="exit-flag"> Use <code>--fail-on-regression</code></label>
+        <label><input type="checkbox" name="setup-mistake" id="exit-mistake"> The eval file sets a minimum for a scorer that does
+          not exist</label></p>
+    </div>
+    <div>
+      <p class="answer" id="exit-answer" role="status"></p>
+      <ul class="checks" id="exit-details"></ul>
+    </div>
+  </div>
+  <footer>Based on
+    <a href="https://github.com/malston/evalkit/blob/main/src/evalkit/cli.py">src/evalkit/cli.py</a>,
+    <a href="https://github.com/malston/evalkit/blob/main/src/evalkit/spec.py">src/evalkit/spec.py</a>,
+    <a href="https://github.com/malston/evalkit/blob/main/src/evalkit/runner.py">src/evalkit/runner.py</a> and
+    <a href="https://github.com/malston/evalkit/blob/main/docs/guide.md#exit-codes-and-thresholds">docs/guide.md</a>, which has
+    every option.</footer>
 </section>
 
 </main>
@@ -419,7 +488,48 @@ const rules = (() => {
     };
   }
 
-  return { percent, caseVerdict, compareRuns };
+  // Reasons and `fell` are in the words that evalkit prints.
+  function exitCode({ cases, trials, wrong, errored, maxErrorRate, passRate, passHatK, baseline, failOnRegression,
+                      setupMistake }) {
+    if (setupMistake) return { code: 2, reasons: [] };
+    const all = cases * trials;
+    // Handed out one to each case in turn, the errors first.
+    const share = (n, i) => Math.floor(n / cases) + (i < n % cases ? 1 : 0);
+    const runs = Array.from({ length: cases }, (_, i) => (
+      { passed: trials - share(errored + wrong, i), errored: share(errored, i) }));
+    const passed = all - errored - wrong;
+    const always = runs.filter((run) => run.passed === trials).length;
+
+    const reasons = [];
+    const errors = `${errored} of ${all} ${trials > 1 ? "trials" : "cases"} (${percent(errored / all)}) had errors`;
+    if (errored === all) {
+      reasons.push(`Every task failed: ${errors}, so there are no scores to read.`);
+    } else if (errored / all > maxErrorRate) {
+      reasons.push(`${errors}, above the ${(maxErrorRate * 100).toFixed(0)}% limit, so the scores are not trustworthy.`);
+    }
+    const tooLow = (name, rate, minimum) => {
+      if (minimum !== null && rate < minimum) {
+        reasons.push(`correct: ${name} ${percent(rate)} is below the threshold ${percent(minimum)}`);
+      }
+    };
+    tooLow("pass rate", passed / all, passRate);
+    tooLow("pass^k", always / cases, passHatK);
+
+    let regressed = 0, fell = null;
+    if (baseline) {
+      const { cases: changes, total } = compareRuns({
+        trials, cases: runs.map((after) => ({ before: { passed: trials, errored: 0 }, after })),
+        mustAlwaysPass: passRate === 1 || passHatK === 1 });
+      regressed = changes.filter((c) => c.change === "regressed").length;
+      if (total.change === "regressed") fell = `correct fell from ${all}/${all} to ${passed}/${all} across all cases`;
+    }
+    if (failOnRegression && regressed) reasons.push(`${regressed} case(s) regressed`);
+    if (failOnRegression && fell) reasons.push(fell);
+    return { code: reasons.length ? 1 : 0, reasons, regressed, fell, passed: [passed, all, percent(passed / all)],
+             always: [always, cases, percent(always / cases)], errors: [errored, all, percent(errored / all)] };
+  }
+
+  return { percent, caseVerdict, compareRuns, exitCode };
 })();
 </script>
 
@@ -450,7 +560,7 @@ menu.addEventListener("click", (event) => { if (event.target.closest("a")) openM
 
 // ---- the parts to try: read the controls, ask the rules, show the answer ----
 const fact = (name) => document.querySelector(`[data-fact="${name}"]`).textContent;
-const read = (control) => (control.type === "checkbox" ? control.checked : Number(control.value));
+const read = (control) => (control.type === "checkbox" ? control.checked : JSON.parse(control.value));
 const inRow = (row, name) => read(row.querySelector(`[name="${name}"]`));
 
 // A screen reader announces an answer line when its text is written, so the same text is not written again.
@@ -494,16 +604,24 @@ function showCase() {
         tone("required")]]);
 }
 
+byId("case-threshold").value = fact("default-case-threshold");
+byId("case-try").addEventListener("input", showCase);
+showCase();
+
 // ---- two runs ----
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-// Sets the end of a slider, which also pulls its value back when that is higher.
-const limit = (slider, max) => { slider.max = max; };
+// Sets the end of a slider, and pulls its value back when there is less room than that.
+function limit(slider, max, room = max) {
+  slider.max = max;
+  slider.value = Math.min(slider.value, room);
+}
 
-// Fills in sliders one by one. `limits` runs after each, since the end of one can depend on the one before.
+// Fills in controls one by one. `limits` runs after each, since the room for one can depend on the one before.
 function fill(values, limits) {
   for (const [id, value] of values) {
-    byId(id)[byId(id).type === "checkbox" ? "checked" : "value"] = value;
+    if (byId(id).type === "checkbox") byId(id).checked = value;
+    else byId(id).value = String(value);
     limits();
   }
 }
@@ -515,7 +633,7 @@ function limitChange() {
   for (const row of changeRows) {
     for (const run of ["before", "after"]) {
       limit(row.querySelector(`[name="${run}-passed"]`), trials);
-      limit(row.querySelector(`[name="${run}-errored"]`), trials - inRow(row, `${run}-passed`));
+      limit(row.querySelector(`[name="${run}-errored"]`), trials, trials - inRow(row, `${run}-passed`));
     }
   }
 }
@@ -534,10 +652,9 @@ function showChange() {
   const cases = rows.map((row) => ({ before: run(row, "before"), after: run(row, "after") }));
   const result = rules.compareRuns({ trials, cases, mustAlwaysPass: read(byId("change-always")) });
 
-  for (const output of byId("change-try").querySelectorAll("output")) {
-    const slider = byId(output.htmlFor.value);
+  for (const slider of byId("change-try").querySelectorAll("[type=range]")) {
     const alone = ["trials", "case-count"].includes(slider.name);
-    say(output, alone ? slider.value : `${slider.value} of ${trials}`);
+    say(slider.nextElementSibling, alone ? slider.value : `${slider.value} of ${trials}`);
   }
 
   const { needed, total, verdict } = result;
@@ -586,9 +703,66 @@ for (const button of document.querySelectorAll("#change-try [data-example]")) {
 byId("change-try").addEventListener("input", showChange);
 showChange();
 
-byId("case-threshold").value = fact("default-case-threshold");
-byId("case-try").addEventListener("input", showCase);
-showCase();
+// ---- the exit code ----
+function limitExit() {
+  const all = read(byId("exit-cases")) * read(byId("exit-trials"));
+  limit(byId("exit-wrong"), all);
+  limit(byId("exit-errored"), all, all - read(byId("exit-wrong")));
+}
+
+function showExit() {
+  limitExit();
+  const get = (name) => read(byId(`exit-${name}`));
+  const cases = get("cases"), trials = get("trials");
+  const result = rules.exitCode({
+    cases, trials, wrong: get("wrong"), errored: get("errored"), maxErrorRate: get("limit"), passRate: get("rate"),
+    passHatK: get("hat-k"), baseline: get("baseline"), failOnRegression: get("flag"), setupMistake: get("mistake"),
+  });
+  for (const name of ["cases", "trials"]) say(byId(`exit-${name}`).nextElementSibling, String(get(name)));
+  for (const name of ["wrong", "errored"]) {
+    say(byId(`exit-${name}`).nextElementSibling, `${get(name)} of ${cases * trials}`);
+  }
+
+  const { code, reasons } = result;
+  const answer = `Exit code ${code}: `;
+  if (!result.passed) {
+    say(byId("exit-answer"), `${answer}the setup is wrong.`, "unsure");
+    list(byId("exit-details"), [["evalkit finds this before the first task runs, so there is no run to check.", null]]);
+    return;
+  }
+  say(byId("exit-answer"), answer + (reasons.length ? `${plural(reasons.length, "check")} failed.` : "every check passed."),
+    reasons.length ? "bad" : "good");
+  const { regressed, fell, passed, always, errors } = result;
+  const rate = ([n, all, text]) => `${n} of ${all} (${text})`;
+  const drops = [...(regressed ? [plural(regressed, "regressed case")] : []), ...(fell ? ["a drop of the total"] : [])];
+  list(byId("exit-details"), [
+    ...reasons.map((reason) => [`evalkit prints: ${reason}`, "bad"]),
+    ...(drops.length && !get("flag")
+      ? [[`The report shows ${drops.join(" and ")}. Without --fail-on-regression that fails nothing.`, "unsure"]] : []),
+    [`Trials passed, the pass rate: ${rate(passed)}.`, null],
+    [`Cases that passed every trial, pass^k: ${rate(always)}.`, null],
+    [`Trials with an error: ${rate(errors)}.`, null],
+  ]);
+}
+
+const EXIT_EXAMPLES = {
+  "one-in-20": { cases: 20, trials: 1, errored: 1 },
+  "one-in-19": { cases: 19, trials: 1, errored: 1 },
+  "one-lost": { cases: 4, trials: 5, wrong: 1, "hat-k": 1 },
+  "all-drop": { cases: 4, trials: 5, wrong: 8, baseline: true, flag: true },
+};
+for (const button of document.querySelectorAll("#exit-try [data-example]")) {
+  button.addEventListener("click", () => {
+    const values = { cases: 1, trials: 1, wrong: 0, errored: 0, limit: DEFAULT_LIMIT, rate: null, "hat-k": null,
+      baseline: false, flag: false, mistake: false, ...EXIT_EXAMPLES[button.dataset.example] };
+    fill(Object.entries(values).map(([name, value]) => [`exit-${name}`, value]), limitExit);
+    showExit();
+  });
+}
+const DEFAULT_LIMIT = parseFloat(fact("default-error-limit")) / 100;
+byId("exit-limit").value = DEFAULT_LIMIT;
+byId("exit-try").addEventListener("input", showExit);
+showExit();
 </script>
 </body>
 </html>
