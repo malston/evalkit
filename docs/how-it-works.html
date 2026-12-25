@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="What a run of evalkit does, when a case passes, what counts as a regression, and what each exit code means.">
+<title>How evalkit works</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --page: light-dark(#f6f8f8, #12181b);
+  --panel: light-dark(#ffffff, #1b2327);
+  --sunk: light-dark(#e9eeee, #263136);
+  --line: light-dark(#c3cecf, #3c4a50);
+  --control-line: light-dark(#6f7f83, #82949a);
+  --text: light-dark(#172124, #e4ebec);
+  --quiet: light-dark(#4b5b60, #a9b8bc);
+  --accent: light-dark(#0b6170, #79cfdd);
+  --on-accent: light-dark(#ffffff, #0d1a1d);
+  --good: light-dark(#1d6b34, #86d79c);
+  --bad: light-dark(#a62b22, #ffa59b);
+  --unsure: light-dark(#7a4d00, #edc268);
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+* { box-sizing: border-box; }
+html { scroll-padding-top: 1rem; }
+body { margin: 0; background: var(--page); color: var(--text); font: 1rem/1.6 system-ui, sans-serif; }
+h1, h2, h3 { line-height: 1.25; margin: 0 0 0.75rem; }
+h1 { font-size: 1.25rem; }
+h2 { font-size: 1.625rem; }
+h3 { font-size: 1.0625rem; }
+p, ul, ol, dl { margin: 0 0 1rem; }
+a { color: var(--accent); }
+code { font-family: var(--mono); font-size: 0.9em; background: var(--sunk); padding: 0.1em 0.3em;
+  border-radius: 3px; overflow-wrap: anywhere; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+button, select { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--control-line);
+  border-radius: 4px; padding: 0.25rem 0.75rem; min-height: 2.25rem; }
+button { cursor: pointer; }
+button:hover, summary:hover { background: var(--sunk); }
+.skip { position: absolute; left: -100vw; }
+.skip:focus { left: 1rem; top: 1rem; z-index: 2; background: var(--panel); padding: 0.5rem 1rem; }
+
+.frame { display: grid; grid-template-columns: 15rem minmax(0, 1fr); min-height: 100vh; }
+.side { background: var(--panel); border-right: 1px solid var(--line); padding: 1.5rem 1.25rem; position: sticky; top: 0;
+  height: 100vh; overflow-y: auto; }
+.side nav p { margin: 1.5rem 0 0.25rem; color: var(--quiet); font-size: 0.875rem; font-weight: 600; }
+.side ul { list-style: none; margin: 0; padding: 0; }
+.side nav a { display: block; padding: 0.375rem 0; }
+#menu-button { display: none; }
+main { padding: 2.5rem 2.5rem 5rem; max-width: 62rem; }
+section + section { margin-top: 4rem; padding-top: 2.5rem; border-top: 1px solid var(--line); }
+section > p, section > ul, section > ol { max-width: 44rem; }
+section > footer { margin-top: 1.5rem; color: var(--quiet); font-size: 0.875rem; }
+
+.ideas { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0.5rem 1.25rem; max-width: 44rem; }
+.ideas dt { font-weight: 600; }
+.ideas dd { margin: 0; }
+.path { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1.75rem;
+  max-width: none !important; }
+.path li { background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 0.75rem 1rem; position: relative; }
+.path li + li::before { content: "\2192" / ""; position: absolute; left: -1.5rem; top: 50%; translate: 0 -50%; color: var(--quiet); }
+.path h3 { color: var(--quiet); font-size: 0.875rem; margin-bottom: 0.25rem; }
+.path p { margin: 0 0 0.25rem; }
+
+.steps { list-style: none; padding: 0; counter-reset: step; }
+.steps li { counter-increment: step; border: 1px solid var(--line); background: var(--panel); margin-bottom: -1px; }
+.steps summary { cursor: pointer; padding: 0.625rem 1rem; font-weight: 600; }
+.steps summary::before { content: counter(step) ". "; }
+.steps details p { margin: 0; padding: 0 1rem 1rem; }
+
+@media (max-width: 52rem) {
+  html { scroll-padding-top: 4.5rem; }
+  .frame { display: block; }
+  .side { height: auto; max-height: 100vh; border-right: 0; border-bottom: 1px solid var(--line); padding: 0.5rem 1rem; z-index: 1; }
+  .side h1 { margin: 0; flex: 1; font-size: 1.0625rem; }
+  .bar button { padding: 0.25rem 0.5rem; }
+  .bar { display: flex; align-items: center; gap: 0.5rem; min-height: 3.25rem; }
+  .js #menu-button { display: block; }
+  .js .side nav:not(.open) { display: none; }
+  main { padding: 1.5rem 1rem 4rem; }
+  .path { grid-template-columns: minmax(0, 1fr); }
+  .path li + li::before { left: 1rem; top: -0.875rem; content: "\2193" / ""; }
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#content">Skip to the content</a>
+<div class="frame">
+<header class="side">
+  <div class="bar">
+    <h1>How evalkit works</h1>
+    <button type="button" id="theme-button">Dark colors</button>
+    <button type="button" id="menu-button" aria-expanded="false" aria-controls="menu">Menu</button>
+  </div>
+  <nav id="menu" aria-label="Sections">
+    <p>Start here</p>
+    <ul>
+      <li><a href="#overview">What evalkit does</a></li>
+      <li><a href="#run">The steps of one run</a></li>
+    </ul>
+  </nav>
+</header>
+
+<main id="content" tabindex="-1">
+
+<section id="overview" aria-labelledby="overview-title">
+  <h2 id="overview-title">What evalkit does</h2>
+  <p>You change a prompt, a model or a tool in an AI system. Did its answers get better or worse?
+    <a href="https://github.com/malston/evalkit">evalkit</a> is a small Python framework that helps you find out. It
+    gives the system a fixed list of inputs, grades each answer, saves the grades, and compares them with those of an
+    earlier run.</p>
+  <h3>The few ideas behind it</h3>
+  <dl class="ideas">
+    <dt>Case</dt><dd>One input to try, usually with the answer that you expect.</dd>
+    <dt>Task</dt><dd>The system that you test: a Python function that takes an input and returns an answer.</dd>
+    <dt>Scorer</dt><dd>Code that grades one answer. It gives a score from 0 to 1, and it says whether the answer passed.
+      One answer can get grades from several scorers.</dd>
+    <dt>Eval</dt><dd>A list of cases, a task and its scorers together, written down in a Python file.</dd>
+    <dt>Run</dt><dd>The task tries every case, and every answer gets its grades. Each run is saved, so that you can compare
+      the next one with it.</dd>
+  </dl>
+  <h3>One case from start to end</h3>
+  <p>The task here reads a line of a recipe and names the item to buy.</p>
+  <ol class="path">
+    <li><h3>Case</h3><p>Input: <code data-fact="eggs-input">3 large eggs</code></p>
+      <p>Expected: <code data-fact="eggs-expected">eggs</code></p></li>
+    <li><h3>The task answers</h3><p><code data-fact="eggs-output">{"item": "large eggs", "amount": "3", "unit": ""}</code></p></li>
+    <li><h3>Two scorers grade it</h3><p>Right item: <strong data-fact="eggs-item">0, failed</strong></p>
+      <p>Right format: <strong data-fact="eggs-format">1, passed</strong></p></li>
+    <li><h3>The case as a whole</h3><p>Average score: <strong data-fact="eggs-average">0.5</strong></p>
+      <p>Result: <strong data-fact="eggs-verdict">passed</strong></p></li>
+  </ol>
+  <p>The item is wrong, and still the case passed, because the average was high enough. You decide how strict a case is.
+    The numbers come from a real run of an example in the repository. No AI model gave the answer: a small program stands
+    in for one.</p>
+  <footer>Based on
+    <a href="https://github.com/malston/evalkit/blob/main/README.md">README.md</a>,
+    <a href="https://github.com/malston/evalkit/blob/main/docs/why-evalkit.md#what-an-eval-is">docs/why-evalkit.md</a> and
+    <a href="https://github.com/malston/evalkit/blob/main/examples/recipes.py">examples/recipes.py</a>.</footer>
+</section>
+
+<section id="run" aria-labelledby="run-title">
+  <h2 id="run-title">The steps of one run</h2>
+  <p>One command does all of it: <code>evalkit run my_eval.py</code>. Choose a step to see what happens there.</p>
+  <ol class="steps">
+    <li><details name="step" open><summary>Read the eval file</summary>
+      <p>evalkit loads your Python file and finds the evals in it. If the file has a mistake, such as an import that fails,
+        the command stops here. No task has run yet, so the mistake costs nothing.</p></details></li>
+    <li><details name="step"><summary>Load the cases</summary>
+      <p>It reads the cases from a JSON, JSONL or CSV file. You can ask for some of them only, such as the first 50 or those
+        with a certain tag. When the file holds several evals, this happens for all of them before the first task
+        runs.</p></details></li>
+    <li><details name="step"><summary>Run the task on each case</summary>
+      <p>Several cases run at the same time. If the task fails on a case, or takes longer than you allow, evalkit writes down
+        the error, gives that case a 0 from every scorer, and goes on with the others.</p></details></li>
+    <li><details name="step"><summary>Grade each answer</summary>
+      <p>As soon as an answer is there, it goes to every scorer. From their grades evalkit decides whether the case passes:
+        <a href="#overview">the eggs above</a> are an example.</p></details></li>
+    <li><details name="step"><summary>Check the run as a whole</summary>
+      <p>When the last case is done, evalkit asks two questions. Did too many cases end in an error? Did each scorer reach the
+        minimum that you set for it, if you set one?</p></details></li>
+    <li><details name="step"><summary>Save the results</summary>
+      <p>A new folder gets <code>run.json</code>, with the settings and the totals, and <code>results.jsonl</code>, with every
+        answer and its grades. This happens once, after the whole run. If you stop a run before that, nothing of
+        it is saved.</p></details></li>
+    <li><details name="step"><summary>Compare with an earlier run</summary>
+      <p>evalkit looks for the newest earlier run of the same eval that used the same selection of cases, tried each case the
+        same number of times, and did not have too many errors. That run is the <strong>baseline</strong>. evalkit then
+        lists which cases got worse and which got better. The very first run has no baseline, so it skips this step.</p></details></li>
+    <li><details name="step"><summary>Write the report and finish</summary>
+      <p>The folder also gets <code>report.md</code>, the report for you to read. The command ends with an exit code: a number
+        that tells a script whether all checks passed.</p></details></li>
+  </ol>
+  <footer>Based on
+    <a href="https://github.com/malston/evalkit/blob/main/src/evalkit/cli.py">src/evalkit/cli.py</a>,
+    <a href="https://github.com/malston/evalkit/blob/main/src/evalkit/runner.py">src/evalkit/runner.py</a> and
+    <a href="https://github.com/malston/evalkit/blob/main/docs/guide.md#running-an-eval-with-one-command">docs/guide.md</a>.</footer>
+</section>
+
+</main>
+</div>
+
+<script>
+"use strict";
+const byId = (id) => document.getElementById(id);
+
+// ---- the frame ----
+const root = document.documentElement;
+const systemDark = matchMedia("(prefers-color-scheme: dark)");
+const isDark = () => (root.dataset.theme ? root.dataset.theme === "dark" : systemDark.matches);
+const nameTheme = () => { byId("theme-button").textContent = isDark() ? "Light colors" : "Dark colors"; };
+byId("theme-button").addEventListener("click", () => {
+  root.dataset.theme = isDark() ? "light" : "dark";
+  nameTheme();
+});
+systemDark.addEventListener("change", nameTheme);
+nameTheme();
+
+const menu = byId("menu");
+const openMenu = (open) => {
+  menu.classList.toggle("open", open);
+  byId("menu-button").setAttribute("aria-expanded", open);
+};
+root.classList.add("js");
+byId("menu-button").addEventListener("click", () => openMenu(!menu.classList.contains("open")));
+menu.addEventListener("click", (event) => { if (event.target.closest("a")) openMenu(false); });
+</script>
+</body>
+</html>
