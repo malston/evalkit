@@ -177,7 +177,7 @@ def test_every_link_out_of_the_page_leads_to_a_file_in_the_repo(page):
 
 @pytest.fixture(scope="module")
 def walk(page, tmp_path_factory):
-    """(exit code, run, report) of each command in the walkthrough, run as the page prints it, and then of the
+    """(exit code, run, folder) of each command in the walkthrough, run as the page prints it, and then of the
     last one again with --fail-on-regression."""
     clone = tmp_path_factory.mktemp("clone")
     shutil.copytree(REPO / "examples", clone / "examples", ignore=shutil.ignore_patterns("__pycache__"))
@@ -198,11 +198,12 @@ def walk(page, tmp_path_factory):
                 patch.setenv(name, value)
             code = main(args)
         done.append((code, max((clone / "runs" / "recipes").iterdir())))
-    return [(code, RunResult.load(folder), (folder / "report.md").read_text(encoding="utf-8")) for code, folder in done]
+    return [(code, RunResult.load(folder), folder) for code, folder in done]
 
 
 def walkthrough_facts(walk):
-    (first_code, first, _), (second_code, second, report), (flag_code, _, _) = walk
+    (first_code, first, _), (second_code, second, folder), (flag_code, _, _) = walk
+    report = (folder / "report.md").read_text(encoding="utf-8")
     def answers(run):
         return {r.example.id: json.loads(r.output)["item"] for r in run}
     def rate(run):
@@ -213,7 +214,7 @@ def walkthrough_facts(walk):
     assert (better.id, worse.id) == ("eggs", "olive-oil")
     [olive_oil] = [r.example for r in first if r.example.id == "olive-oil"]
     return {
-        "walk-cases": f"{len(first)}", "olive-input": olive_oil.input, "olive-expected": olive_oil.expected,
+        "default-folder": folder.parts[-3], "walk-cases": f"{len(first)}", "olive-input": olive_oil.input, "olive-expected": olive_oil.expected,
         "first-rate": rate(first), "first-exit": f"{first_code}",
         "second-rate": rate(second), "second-exit": f"{second_code}", "flag-exit": f"{flag_code}",
         "eggs-first": answers(first)["eggs"], "eggs-second": answers(second)["eggs"],
@@ -265,6 +266,42 @@ def test_the_map_has_a_button_and_an_entry_for_each_module(page):
     for module, entry in entries.items():
         links = {e.attrs["href"] for e in page.all("a") if entry in e.parents}
         assert f"{REPO_URL}src/evalkit/{module}" in links, module
+
+
+def test_the_files_of_a_run_are_those_that_a_run_writes(page, walk):
+    _, _, folder = walk[0]
+    assert sorted(e.text for e in page.elements if "data-file" in e.attrs) == sorted(f.name for f in folder.iterdir())
+
+
+def test_the_commands_and_their_options_are_those_of_evalkit(page, capsys):
+    def ask_help(*command):
+        with pytest.raises(SystemExit):
+            main([*command, "--help"])
+        return capsys.readouterr().out
+
+    def options(lines):
+        """(short, long) of each option in lines such as "  -o, --out FOLDER"."""
+        return sorted(set(re.findall(r"^  (?:(-\w)\b[^-\n]*)?(--[\w-]+)", lines, flags=re.M)) - {("-h", "--help")})
+
+    def shown(command):
+        return options("\n".join("  " + e.text for e in page.all("code", **{"data-option": command})))
+
+    commands = re.search(r"\{([\w,]+)\}", ask_help()).group(1).split(",")
+    lines = [e.text.split() for e in page.all("code") if "data-command" in e.attrs]
+    assert [words[:2] for words in lines] == [["evalkit", command] for command in commands]
+    assert shown("evalkit") == options(ask_help())
+    for _, command, *arguments in lines:
+        text = ask_help(command)
+        assert shown(command) == options(text)
+        needed = text.partition("positional arguments:")[2].partition("options:")[0]
+        assert len(arguments) == len(re.findall(r"^  \w+", needed, flags=re.M)), command
+
+
+def test_the_glossary_uses_the_words_of_the_docs(page):
+    [section] = page.all("section", id="glossary")
+    words = [e.text for e in page.all("dt") if section in e.parents]
+    glossary = (REPO / "docs" / "why-evalkit.md").read_text(encoding="utf-8").partition("## Glossary")[2]
+    assert words and set(words) <= set(re.findall(r"^\*\*(.+?)(?: \(.+\))?\.\*\*", glossary, flags=re.M))
 
 
 # ---- its rules are evalkit's ---------------------------------------------

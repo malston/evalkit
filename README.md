@@ -39,6 +39,8 @@ package. For the LLM judge, the examples or development, see [Install](docs/guid
 ## Learn more
 
 - [Why evalkit](docs/why-evalkit.md): start here if evals are new to you.
+- [How evalkit works](docs/how-it-works.html): an interactive page that shows what a run does and lets you try the rules.
+  GitHub shows only its source code, so download the file, or open it from a clone.
 - [Guide](docs/guide.md): how to use evalkit, from the first run to the reference for each part.
 - [Spec](SPEC.md): exactly what each part does, and what is planned next.
 - [Exercises](exercises/README.md): three hands-on exercises.

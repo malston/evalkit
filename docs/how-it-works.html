@@ -92,6 +92,12 @@ input[type="checkbox"] { width: 1.25rem; height: 1.25rem; accent-color: var(--ac
 [data-tone="good"]::before { content: "+" / ""; }
 [data-tone="bad"]::before { content: "\2212" / ""; }
 [data-tone="unsure"]::before { content: "~" / ""; }
+.options { width: 100%; max-width: 52rem; }
+.options :is(th, td) { border-bottom: 1px solid var(--line); vertical-align: top; }
+.options th { font-size: 0.9375rem; font-weight: 600; }
+.options th[scope="row"] { font-weight: 400; }
+.options th code { overflow-wrap: normal; }
+.options .group { padding-top: 1.25rem; }
 .codes { margin: 0 0 1rem; max-width: 44rem; }
 .codes th, .codes td { border-bottom: 1px solid var(--line); vertical-align: top; }
 .codes td:first-child { font: 600 1.25rem var(--mono); }
@@ -183,6 +189,13 @@ button[aria-current="true"] { background: var(--accent); color: var(--on-accent)
     <ul>
       <li><a href="#parts">The parts of evalkit</a></li>
       <li><a href="#trial">The life of one trial</a></li>
+    </ul>
+    <p>Look it up</p>
+    <ul>
+      <li><a href="#commands">Commands</a></li>
+      <li><a href="#files">The files of a run</a></li>
+      <li><a href="#glossary">Glossary</a></li>
+      <li><a href="#more">Read more</a></li>
     </ul>
   </nav>
 </header>
@@ -678,6 +691,142 @@ button[aria-current="true"] { background: var(--accent); color: var(--on-accent)
   <footer>Based on <a href="https://github.com/malston/evalkit/blob/main/src/evalkit/runner.py">src/evalkit/runner.py</a>,
     <a href="https://github.com/malston/evalkit/blob/main/docs/guide.md#when-things-go-wrong">docs/guide.md</a> and its
     <a href="https://github.com/malston/evalkit/blob/main/docs/guide.md#notes">notes</a>.</footer>
+</section>
+
+<section id="commands" aria-labelledby="commands-title">
+  <h2 id="commands-title">Commands</h2>
+  <div class="wide"><table class="options">
+    <thead><tr><th scope="col">Command</th><th scope="col">What it does</th></tr></thead>
+    <tbody>
+      <tr><th scope="row"><code data-command>evalkit run FILE</code></th><td>Runs the evals in a file, saves the results and
+        compares them with an earlier run.</td></tr>
+      <tr><th scope="row"><code data-command>evalkit compare BASELINE CANDIDATE</code></th><td>Compares two saved runs. Give
+        it the folder of each, the older one first.</td></tr>
+      <tr><th scope="row"><code data-command>evalkit report RUN</code></th><td>Prints the report on one saved run. Give it
+        the folder of the run.</td></tr>
+      <tr><th scope="row"><code data-command>evalkit list FILE</code></th><td>Shows the evals in a file, with their scorers
+        and cases. It runs no task.</td></tr>
+    </tbody>
+  </table></div>
+  <p>The <a href="#exit">exit codes</a> mean the same for every command. <code>evalkit compare</code> checks something only
+    when you add <code data-option="compare">--fail-on-regression</code>, and with <code data-option="compare">-o, --output
+    FILE</code> it writes the report to a file. The other two never check the answers.</p>
+  <h3>Options of evalkit run</h3>
+  <div class="wide"><table class="options">
+    <thead><tr><th scope="col">Option</th><th scope="col">What it sets</th></tr></thead>
+    <tbody>
+      <tr><th scope="rowgroup" colspan="2" class="group">Which cases</th></tr>
+      <tr><th scope="row"><code data-option="run">-e, --eval NAME</code></th><td>Only this eval, when the file holds
+        several.</td></tr>
+      <tr><th scope="row"><code data-option="run">-t, --tag TAG</code></th><td>Only the cases with this tag. Give it more
+        than once for the cases with any of the tags.</td></tr>
+      <tr><th scope="row"><code data-option="run">--all-tags</code></th><td>Only the cases that have all the tags that you
+        gave.</td></tr>
+      <tr><th scope="row"><code data-option="run">-x, --exclude-tag TAG</code></th><td>Leave out the cases with this
+        tag.</td></tr>
+      <tr><th scope="row"><code data-option="run">-s, --subset NAME</code></th><td>A selection of cases that has a name in
+        the eval file.</td></tr>
+      <tr><th scope="row"><code data-option="run">--limit N</code></th><td>Only the first N cases.</td></tr>
+      <tr><th scope="row"><code data-option="run">--sample N</code></th><td>N cases chosen at random, but the same ones each
+        time.</td></tr>
+      <tr><th scope="row"><code data-option="run">--seed N</code></th><td>Another number gives <code>--sample</code> another
+        choice.</td></tr>
+    </tbody>
+    <tbody>
+      <tr><th scope="rowgroup" colspan="2" class="group">How to run them</th></tr>
+      <tr><th scope="row"><code data-option="run">--trials N</code></th><td>Try each case N times.</td></tr>
+      <tr><th scope="row"><code data-option="run">-j, --concurrency N</code></th><td>How many trials run at the same
+        time.</td></tr>
+      <tr><th scope="row"><code data-option="run">-o, --out FOLDER</code></th><td>Where to save the results.</td></tr>
+      <tr><th scope="row"><code data-option="run">-q, --quiet</code></th><td>Do not show how far the run is.</td></tr>
+    </tbody>
+    <tbody>
+      <tr><th scope="rowgroup" colspan="2" class="group">What to compare with</th></tr>
+      <tr><th scope="row"><code data-option="run">-b, --baseline FOLDER</code></th><td>This saved run, and not the one that
+        evalkit would choose.</td></tr>
+      <tr><th scope="row"><code data-option="run">--no-baseline</code></th><td>No earlier run.</td></tr>
+    </tbody>
+    <tbody>
+      <tr><th scope="rowgroup" colspan="2" class="group">What fails the run</th></tr>
+      <tr><th scope="row"><code data-option="run">--fail-under SCORER=RATE</code></th><td>A pass rate of this scorer below
+        this one. <code>SCORER:pass^k=RATE</code> does the same for pass^k.</td></tr>
+      <tr><th scope="row"><code data-option="run">--max-error-rate RATE</code></th><td>A larger share of trials with an
+        error than this.</td></tr>
+      <tr><th scope="row"><code data-option="run">--fail-on-regression</code></th><td>A case that regressed, or a drop that
+        the suite check found.</td></tr>
+    </tbody>
+  </table></div>
+  <p><code>--help</code> after a command lists its options, and <code data-option="evalkit">--version</code> after
+    <code>evalkit</code> alone prints the version.</p>
+  <footer>Based on <a href="https://github.com/malston/evalkit/blob/main/src/evalkit/cli.py">src/evalkit/cli.py</a> and
+    <a href="https://github.com/malston/evalkit/blob/main/SPEC.md#commands">SPEC.md</a>.
+    <a href="https://github.com/malston/evalkit/blob/main/docs/guide.md#exit-codes-and-thresholds">docs/guide.md</a> has
+    more on the options that fail a run.</footer>
+</section>
+
+<section id="files" aria-labelledby="files-title">
+  <h2 id="files-title">The files of a run</h2>
+  <p>Each run gets a new folder, so earlier runs stay as they are. It is
+    <code><span data-fact="default-folder">runs</span>/EVAL/RUN</code>, with the name of the eval, and a name for the run
+    that starts with its date and time. You can choose another place than <code>runs</code> with <code>--out</code>.</p>
+  <div class="wide"><table class="options">
+    <thead><tr><th scope="col">File</th><th scope="col">What is in it</th></tr></thead>
+    <tbody>
+      <tr><th scope="row"><code data-file>run.json</code></th><td>The settings of the run, and the totals for each
+        scorer.</td></tr>
+      <tr><th scope="row"><code data-file>results.jsonl</code></th><td>One line for each trial: the input, the answer, every
+        score with its reason, and the error if there was one.</td></tr>
+      <tr><th scope="row"><code data-file>report.md</code></th><td>The report for you to read. It is a text file in
+        Markdown.</td></tr>
+    </tbody>
+  </table></div>
+  <footer>Based on <a href="https://github.com/malston/evalkit/blob/main/src/evalkit/runner.py">src/evalkit/runner.py</a>,
+    <a href="https://github.com/malston/evalkit/blob/main/src/evalkit/cli.py">src/evalkit/cli.py</a> and
+    <a href="https://github.com/malston/evalkit/blob/main/docs/guide.md#run-folders-and-baselines">docs/guide.md</a>. Here
+    is <a href="https://github.com/malston/evalkit/blob/main/examples/example-comparison-report.md">a report</a> to look
+    at.</footer>
+</section>
+
+<section id="glossary" aria-labelledby="glossary-title">
+  <h2 id="glossary-title">Glossary</h2>
+  <p>Case, task, scorer, eval and run are explained in <a href="#overview">What evalkit does</a>.</p>
+  <dl class="ideas">
+    <dt>Baseline</dt><dd>The earlier run that a new run is compared with. <a href="#run">The steps of one run</a> say how
+      evalkit picks it.</dd>
+    <dt>Candidate</dt><dd>The new run in a comparison. The report uses this word.</dd>
+    <dt>Case threshold</dt><dd>The lowest average score with which a <a href="#case">case passes</a>.</dd>
+    <dt>Dataset</dt><dd>The list of all cases of an eval.</dd>
+    <dt>Exit code</dt><dd>The number that tells a script <a href="#exit">how a command ended</a>.</dd>
+    <dt>Flaky</dt><dd>Said of a case that passes some of its trials and fails others.</dd>
+    <dt>Improvement</dt><dd>A case that a scorer passes more often than in the baseline, <a href="#change">by enough to
+      count</a>.</dd>
+    <dt>Judge</dt><dd>A scorer that asks an AI model to grade the answer.</dd>
+    <dt>Noise margin</dt><dd>How far the number of passes must move before a comparison counts it.</dd>
+    <dt>pass@k</dt><dd>The share of cases that passed at least one of their trials.</dd>
+    <dt>pass^k</dt><dd>The share of cases that passed every one of their trials.</dd>
+    <dt>Regression</dt><dd>A case that a scorer passes less often than in the baseline, <a href="#change">by enough to
+      count</a>.</dd>
+    <dt>Required</dt><dd>Said of a scorer: a case fails when this scorer fails it, whatever the average.</dd>
+    <dt>Subset</dt><dd>A selection of cases by tag that has a name, so that everybody runs the same one.</dd>
+    <dt>Tag</dt><dd>A label on a case, to choose cases by.</dd>
+    <dt>Trial</dt><dd>One try of one case. Here is <a href="#trial">the life of one</a>.</dd>
+  </dl>
+  <footer>Based on
+    <a href="https://github.com/malston/evalkit/blob/main/docs/why-evalkit.md#glossary">docs/why-evalkit.md</a>, which has a
+    few more words.</footer>
+</section>
+
+<section id="more" aria-labelledby="more-title">
+  <h2 id="more-title">Read more</h2>
+  <ul>
+    <li><a href="https://github.com/malston/evalkit/blob/main/docs/why-evalkit.md">Why evalkit</a>: the ideas behind it, and
+      the reasons for its design.</li>
+    <li><a href="https://github.com/malston/evalkit/blob/main/docs/guide.md">Guide</a>: how to use evalkit, from the first
+      run to every part.</li>
+    <li><a href="https://github.com/malston/evalkit/blob/main/SPEC.md">Spec</a>: exactly what each part does.</li>
+    <li><a href="https://github.com/malston/evalkit/blob/main/exercises/README.md">Exercises</a>: three to do yourself.</li>
+  </ul>
+  <footer>Based on <a href="https://github.com/malston/evalkit/blob/main/README.md#learn-more">README.md</a>.</footer>
 </section>
 
 </main>
