@@ -416,3 +416,5 @@ pytest
 RECIPES_OFFLINE=1 evalkit run examples/recipes.py       # the recipes example eval, no API key needed
 QA_OFFLINE=1 evalkit run examples/qa_judge.py           # LLM-judged QA, with a stub judge
 ```
+
+The test that compares the rules in `docs/how-it-works.html` with evalkit's needs Node, and is skipped without it.

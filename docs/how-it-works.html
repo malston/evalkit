@@ -72,6 +72,29 @@ section > footer { margin-top: 1.5rem; color: var(--quiet); font-size: 0.875rem;
 .steps summary::before { content: counter(step) ". "; }
 .steps details p { margin: 0; padding: 0 1rem 1rem; }
 
+.tryit { border: 1px solid var(--line); border-radius: 4px; background: var(--panel); }
+.tryit > div { padding: 1rem 1.25rem; }
+.tryit > div + div { border-top: 1px solid var(--line); }
+.madeup { color: var(--quiet); font-size: 0.875rem; margin: 0 0 0.75rem; }
+.tryit label, .tryit th { font-weight: 600; font-size: 0.9375rem; }
+.row { display: flex; flex-wrap: wrap; gap: 0.75rem 1.5rem; align-items: center; margin: 0 0 1rem; }
+.row:last-child { margin-bottom: 0; }
+.wide { overflow-x: auto; margin: 0 0 1rem; }
+table { border-collapse: collapse; }
+th, td { text-align: left; padding: 0.375rem 1rem 0.375rem 0; }
+td select { padding: 0.25rem 0.375rem; }
+input[type="checkbox"] { width: 1.25rem; height: 1.25rem; accent-color: var(--accent); vertical-align: middle; margin: 0 0.25rem 0 0; }
+.answer { font-size: 1.25rem; font-weight: 600; margin: 0 0 0.5rem; }
+[data-tone]::before { font-family: var(--mono); margin-right: 0.4em; }
+[data-tone="good"] { color: var(--good); }
+[data-tone="bad"] { color: var(--bad); }
+[data-tone="unsure"] { color: var(--unsure); }
+[data-tone="good"]::before { content: "+" / ""; }
+[data-tone="bad"]::before { content: "\2212" / ""; }
+[data-tone="unsure"]::before { content: "~" / ""; }
+.checks { list-style: none; padding: 0; margin: 0; }
+.checks li { padding: 0.25rem 0; }
+
 @media (max-width: 52rem) {
   html { scroll-padding-top: 4.5rem; }
   .frame { display: block; }
@@ -82,6 +105,8 @@ section > footer { margin-top: 1.5rem; color: var(--quiet); font-size: 0.875rem;
   .js #menu-button { display: block; }
   .js .side nav:not(.open) { display: none; }
   main { padding: 1.5rem 1rem 4rem; }
+  .tryit > div { padding: 1rem 0.75rem; }
+  th, td { padding-right: 0.5rem; }
   .path { grid-template-columns: minmax(0, 1fr); }
   .path li + li::before { left: 1rem; top: -0.875rem; content: "\2193" / ""; }
 }
@@ -101,6 +126,10 @@ section > footer { margin-top: 1.5rem; color: var(--quiet); font-size: 0.875rem;
     <ul>
       <li><a href="#overview">What evalkit does</a></li>
       <li><a href="#run">The steps of one run</a></li>
+    </ul>
+    <p>Try it</p>
+    <ul>
+      <li><a href="#case">Does the case pass?</a></li>
     </ul>
   </nav>
 </header>
@@ -181,8 +210,94 @@ section > footer { margin-top: 1.5rem; color: var(--quiet); font-size: 0.875rem;
     <a href="https://github.com/malston/evalkit/blob/main/docs/guide.md#running-an-eval-with-one-command">docs/guide.md</a>.</footer>
 </section>
 
+<section id="case" aria-labelledby="case-title">
+  <h2 id="case-title">Does the case pass?</h2>
+  <p>A scorer says two things about an answer: a score from 0 to 1, and whether the answer passed. Each scorer has its own
+    idea of what is good enough, so a score of 0.5 can be a pass for one and not for another. A case uses both. It passes
+    when all of this is true:</p>
+  <ul>
+    <li>The task gave an answer.</li>
+    <li>The average of the scores reaches the <strong>case threshold</strong>, which is
+      <span data-fact="default-case-threshold">0.5</span> unless you change it.</li>
+    <li>Every scorer that you marked as <strong>required</strong> passed.</li>
+  </ul>
+  <p>A <strong>weight</strong> makes a score count more in the average. A weight of 0 leaves it out.</p>
+  <div class="tryit" id="case-try">
+    <div role="group" aria-label="Scores of one case">
+      <p class="madeup">Made-up numbers: no run gave them. Change them and see what evalkit would say.</p>
+      <div class="wide">
+        <table>
+          <thead><tr><th scope="col">Scorer</th><th scope="col">Score</th><th scope="col">Passed</th>
+            <th scope="col">Required</th><th scope="col">Weight</th></tr></thead>
+          <tbody>
+          <tr id="scorer-a"><th scope="row">Scorer A</th>
+            <td><select name="score" aria-label="Scorer A: score"><option value="0" selected>0</option><option value="0.25">0.25</option><option value="0.5">0.5</option><option value="0.75">0.75</option><option value="1">1</option></select></td>
+            <td><input type="checkbox" name="passed" aria-label="Scorer A: passed"></td>
+            <td><input type="checkbox" name="required" aria-label="Scorer A: required"></td>
+            <td><select name="weight" aria-label="Scorer A: weight"><option value="0">0</option><option value="1" selected>1</option><option value="2">2</option><option value="3">3</option></select></td></tr>
+          <tr id="scorer-b"><th scope="row">Scorer B</th>
+            <td><select name="score" aria-label="Scorer B: score"><option value="0">0</option><option value="0.25">0.25</option><option value="0.5">0.5</option><option value="0.75">0.75</option><option value="1" selected>1</option></select></td>
+            <td><input type="checkbox" name="passed" aria-label="Scorer B: passed" checked></td>
+            <td><input type="checkbox" name="required" aria-label="Scorer B: required"></td>
+            <td><select name="weight" aria-label="Scorer B: weight"><option value="0">0</option><option value="1" selected>1</option><option value="2">2</option><option value="3">3</option></select></td></tr>
+          <tr id="scorer-c"><th scope="row">Scorer C</th>
+            <td><select name="score" aria-label="Scorer C: score"><option value="0">0</option><option value="0.25">0.25</option><option value="0.5" selected>0.5</option><option value="0.75">0.75</option><option value="1">1</option></select></td>
+            <td><input type="checkbox" name="passed" aria-label="Scorer C: passed"></td>
+            <td><input type="checkbox" name="required" aria-label="Scorer C: required"></td>
+            <td><select name="weight" aria-label="Scorer C: weight"><option value="0">0</option><option value="1" selected>1</option><option value="2">2</option><option value="3">3</option></select></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="row"><label><input type="checkbox" id="third-scorer"> Use scorer C</label>
+        <label>Case threshold <select name="threshold" id="case-threshold"><option value="0">0</option><option value="0.25">0.25</option><option value="0.5">0.5</option><option value="0.75">0.75</option><option value="1">1</option></select></label>
+        <label><input type="checkbox" name="task-failed" id="task-failed"> The task failed, so there is no answer</label></p>
+    </div>
+    <div>
+      <p class="answer" id="case-answer" role="status"></p>
+      <ul class="checks" id="case-checks"></ul>
+    </div>
+  </div>
+  <footer>Based on
+    <a href="https://github.com/malston/evalkit/blob/main/src/evalkit/runner.py">src/evalkit/runner.py</a> and
+    <a href="https://github.com/malston/evalkit/blob/main/docs/guide.md#when-a-case-passes">docs/guide.md</a>, which shows
+    where to set the threshold, the weights and the required scorers.</footer>
+</section>
+
 </main>
 </div>
+
+<noscript><p>The parts to try need JavaScript. The rest of the page works without it.</p></noscript>
+
+<!-- evalkit's rules once more, in JavaScript. tests/test_interactive_page.py runs this block and compares every
+     answer with evalkit's, so nothing here touches the page, and no rule is worked out anywhere else in it. -->
+<script id="rules">
+const rules = (() => {
+  "use strict";
+  const sum = (numbers) => numbers.reduce((a, b) => a + b, 0);
+
+  // Python rounds 6.25 to the even 6.2, and toFixed(1) rounds it up. Among halves, only .25 differs.
+  function percent(share) {
+    const p = share * 100;
+    return (p % 1 === 0.25 ? Math.floor(p) + ".2" : p.toFixed(1)) + "%";
+  }
+
+  function caseVerdict({ scorers, threshold, taskFailed }) {
+    const weights = sum(scorers.map((s) => s.weight));
+    if (weights === 0) return { setupMistake: true };
+    const average = taskFailed ? 0 : sum(scorers.map((s) => s.score * s.weight)) / weights;
+    const reasons = [];
+    if (taskFailed) {
+      reasons.push("task");
+    } else {
+      if (average < threshold) reasons.push("average");
+      if (scorers.some((s) => s.required && !s.passed)) reasons.push("required");
+    }
+    return { average, averageText: percent(average), passed: reasons.length === 0, reasons };
+  }
+
+  return { percent, caseVerdict };
+})();
+</script>
 
 <script>
 "use strict";
@@ -208,6 +323,56 @@ const openMenu = (open) => {
 root.classList.add("js");
 byId("menu-button").addEventListener("click", () => openMenu(!menu.classList.contains("open")));
 menu.addEventListener("click", (event) => { if (event.target.closest("a")) openMenu(false); });
+
+// ---- the parts to try: read the controls, ask the rules, show the answer ----
+const fact = (name) => document.querySelector(`[data-fact="${name}"]`).textContent;
+const read = (control) => (control.type === "checkbox" ? control.checked : Number(control.value));
+const inRow = (row, name) => read(row.querySelector(`[name="${name}"]`));
+
+// A screen reader announces an answer line when its text is written, so the same text is not written again.
+function say(element, text, tone) {
+  if (element.textContent !== text) element.textContent = text;
+  if (tone) element.dataset.tone = tone; else delete element.dataset.tone;
+}
+
+// One line per [text, tone].
+function list(element, lines) {
+  element.replaceChildren(...lines.map(([text, tone]) => {
+    const item = document.createElement("li");
+    say(item, text, tone);
+    return item;
+  }));
+}
+
+function showCase() {
+  byId("scorer-c").hidden = !read(byId("third-scorer"));
+  const rows = ["scorer-a", "scorer-b", "scorer-c"].map(byId).filter((row) => !row.hidden);
+  const threshold = read(byId("case-threshold")), taskFailed = read(byId("task-failed"));
+  const result = rules.caseVerdict({
+    scorers: rows.map((row) => ({ score: inRow(row, "score"), passed: inRow(row, "passed"),
+      required: inRow(row, "required"), weight: inRow(row, "weight") })),
+    threshold, taskFailed,
+  });
+  const answer = byId("case-answer"), checks = byId("case-checks");
+  if (result.setupMistake) {
+    say(answer, "evalkit refuses to run this.", "unsure");
+    list(checks, [["At least one weight must be above 0, or there is nothing to average.", null]]);
+    return;
+  }
+  const tone = (rule) => (result.reasons.includes(rule) ? "bad" : "good");
+  const average = `The average is ${result.averageText} and the threshold ${rules.percent(threshold)}`;
+  say(answer, result.passed ? "The case passes." : "The case fails.", result.passed ? "good" : "bad");
+  list(checks, taskFailed
+    ? [["The task gave no answer. That fails the case, whatever the threshold. Every score counts as 0.", "bad"]]
+    : [["The task gave an answer.", "good"],
+       [result.reasons.includes("average") ? `${average}: too low.` : `${average}: high enough.`, tone("average")],
+       [result.reasons.includes("required") ? "A required scorer did not pass." : "No required scorer failed.",
+        tone("required")]]);
+}
+
+byId("case-threshold").value = fact("default-case-threshold");
+byId("case-try").addEventListener("input", showCase);
+showCase();
 </script>
 </body>
 </html>
