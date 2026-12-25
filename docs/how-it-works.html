@@ -182,6 +182,7 @@ button[aria-current="true"] { background: var(--accent); color: var(--on-accent)
     <p>Look inside</p>
     <ul>
       <li><a href="#parts">The parts of evalkit</a></li>
+      <li><a href="#trial">The life of one trial</a></li>
     </ul>
   </nav>
 </header>
@@ -518,8 +519,8 @@ button[aria-current="true"] { background: var(--accent); color: var(--on-accent)
 
 <section id="parts" aria-labelledby="parts-title">
   <h2 id="parts-title">The parts of evalkit</h2>
-  <p>evalkit is a folder of small Python files, and each has one job. They are shown here roughly in the order in which
-    a run needs them. Choose a file to see what it does.</p>
+  <p>evalkit is a folder of small Python files, and each has one job. They are shown here roughly in the order in which a
+    run needs them. Choose a file to see what it does.</p>
   <div class="tryit pages" role="group" aria-label="The parts of evalkit">
     <div class="controls">
       <ol class="path map">
@@ -615,7 +616,8 @@ button[aria-current="true"] { background: var(--accent); color: var(--on-accent)
             and <a href="https://github.com/malston/evalkit/blob/main/docs/why-evalkit.md#trials-and-flaky-cases">trials and
             flaky cases</a></dd></dl></li>
       <li id="part-report" data-module="report.py"><h3>report.py writes the text of the report</h3>
-        <p>It puts the verdict first, then the numbers, then the cases to look at.</p>
+        <p>A comparison opens with the verdict. Then come the numbers, and then the cases to look at. A report on one run
+          has no verdict.</p>
         <dl class="ideas"><dt>Reads</dt><dd>One run, or a comparison of two.</dd>
           <dt>Writes</dt><dd>The text of the report. <code>cli.py</code> saves or prints it.</dd>
           <dt>Read more</dt><dd><a href="https://github.com/malston/evalkit/blob/main/src/evalkit/report.py">the code</a>
@@ -626,8 +628,56 @@ button[aria-current="true"] { background: var(--accent); color: var(--on-accent)
   <footer>Based on the files themselves, in
     <a href="https://github.com/malston/evalkit/blob/main/src/evalkit/__init__.py">src/evalkit</a>, and on
     <a href="https://github.com/malston/evalkit/blob/main/SPEC.md#what-is-built">SPEC.md</a>, which says exactly what each
-      part
-    does.</footer>
+    part does.</footer>
+</section>
+
+<section id="trial" aria-labelledby="trial-title">
+  <h2 id="trial-title">The life of one trial</h2>
+  <p>A trial is one try of one case. This is what happens to it during <code>evalkit run</code>, from its place in the queue
+    to its line in the results.</p>
+  <div class="tryit pages" role="group" aria-label="One trial, step by step">
+    <div class="controls">
+      <p class="row"><button type="button" data-go="back">Back</button><button type="button" data-go="next">Next</button></p>
+      <p class="answer" role="status"></p>
+    </div>
+    <div><ol class="panes">
+      <li><h3>It waits for a free place</h3>
+        <p>evalkit works on at most <span data-fact="default-concurrency">8</span> trials at the same time, unless you set
+          another number. The trials of all cases wait in one queue.</p>
+        <p>A trial keeps its place until it is graded. Then the next one starts.</p></li>
+      <li><h3>The task runs</h3>
+        <p>The task gets the input of the case. If it returns an answer, the next two steps are skipped, and the answer goes
+          to the scorers.</p>
+        <p>You can set a time limit. A task that takes longer has failed, just like a task that ends in an error. An
+          ordinary Python function can't be stopped from outside, so it runs on in the background, but evalkit no longer
+          waits for it.</p></li>
+      <li><h3>The task failed: try again?</h3>
+        <p>You can allow retries for problems that pass, such as a lost connection. Unless you do, there are
+          <span data-fact="default-retries">0</span>. evalkit waits <span data-fact="first-wait">1</span> second before the
+          first retry, and twice as long before each further one. The time limit starts again each time.</p>
+        <p>Your task can also say that a retry is no use, for example when a password is missing. Then there is none.
+          However many retries there are, it is still one trial.</p></li>
+      <li><h3>No answer in the end</h3>
+        <p>If the last try fails too, evalkit writes down its error. The scorers are not asked: each score is 0, and the
+          trial has failed.</p>
+        <p>The other trials go on. One failure does not stop the run.</p></li>
+      <li><h3>The scorers grade the answer</h3>
+        <p>Every scorer gets the case and the answer, and none of them sees what another one says.</p>
+        <p>A scorer can fail too, for example when it asks an AI model and gets no reply. If it ends in an error, evalkit
+          writes the error down, and that scorer gives a 0. The other scores stay as they are.</p></li>
+      <li><h3>The verdict</h3>
+        <p>The scores decide whether the trial passes. You can try that rule in <a href="#case">Does the case pass?</a></p>
+        <p>An error in a scorer does not fail the trial by itself. Its 0 counts like any other 0. The trial also counts
+          as one with an error when evalkit checks the <a href="#exit">error limit</a> of the run.</p></li>
+      <li><h3>The result is saved with all the others</h3>
+        <p>evalkit keeps the result in memory until the last trial has ended. Then <code>results.jsonl</code> gets one line
+          for each trial, in the order of the cases and not in the order in which they ended.</p>
+        <p>From the results come the totals, the comparison with an earlier run, and the report.</p></li>
+    </ol></div>
+  </div>
+  <footer>Based on <a href="https://github.com/malston/evalkit/blob/main/src/evalkit/runner.py">src/evalkit/runner.py</a>,
+    <a href="https://github.com/malston/evalkit/blob/main/docs/guide.md#when-things-go-wrong">docs/guide.md</a> and its
+    <a href="https://github.com/malston/evalkit/blob/main/docs/guide.md#notes">notes</a>.</footer>
 </section>
 
 </main>

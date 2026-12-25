@@ -4,6 +4,7 @@ The first tests read the page with the standard library. The rest run the page's
 of evalkit's rules, as it stands in the page, with Node, and compare each answer with evalkit's.
 """
 import contextlib
+import inspect
 import io
 import json
 import os
@@ -234,9 +235,13 @@ def test_each_fact_is_there_once_and_is_what_evalkit_says(page, walk, monkeypatc
     [recipes] = load_evals(str(REPO / "examples" / "recipes.py"))
     [eggs] = [r for r in recipes.runner().run(recipes.load_dataset()) if r.example.id == "eggs"]
     passed = {True: "passed", False: "failed"}
+    runner = {name: setting.default for name, setting in inspect.signature(Runner).parameters.items()}
     assert sorted((e.attrs["data-fact"], e.text) for e in page.elements if "data-fact" in e.attrs) == sorted({
         "default-case-threshold": f"{DEFAULT_CASE_THRESHOLD:g}",
         "default-error-limit": f"{DEFAULT_MAX_ERROR_RATE:.0%}",
+        "default-concurrency": f"{runner['concurrency']}",
+        "default-retries": f"{runner['retries']}",
+        "first-wait": f"{runner['backoff_s']:g}",
         "exit-ok": f"{EXIT_OK}",
         "exit-fail": f"{EXIT_FAIL}",
         "exit-usage": f"{EXIT_USAGE}",
