@@ -606,7 +606,7 @@ button[aria-current="true"] { background: var(--accent); color: var(--on-accent)
         <p>It is a scorer for answers that have no single right form. A model grades them by a description that you write,
           and gives its reasons. No other part of evalkit uses the network.</p>
         <dl class="ideas"><dt>Reads</dt><dd>One case and the answer to it. It sends both to the model.</dd>
-          <dt>Writes</dt><dd>No file. It hands on one score for each quality that you asked about.</dd>
+          <dt>Writes</dt><dd>No file. It hands on one score for each quality that you asked about, and an overall score.</dd>
           <dt>Read more</dt><dd><a href="https://github.com/malston/evalkit/blob/main/src/evalkit/judge.py">the code</a> and
             <a href="https://github.com/malston/evalkit/blob/main/docs/guide.md#llm-as-judge-continuous-multi-dimensional-scores">the judge</a></dd></dl></li>
       <li id="part-compare" data-module="compare.py"><h3>compare.py finds what changed</h3>
@@ -658,8 +658,8 @@ button[aria-current="true"] { background: var(--accent); color: var(--on-accent)
         <p>The task gets the input of the case. If it returns an answer, the next two steps are skipped, and the answer goes
           to the scorers.</p>
         <p>You can set a time limit. A task that takes longer has failed, just like a task that ends in an error. An
-          ordinary Python function can't be stopped from outside, so it runs on in the background, but evalkit no longer
-          waits for it.</p></li>
+          ordinary Python function can't be stopped from outside, so it runs on in the background. The trial goes on
+          without it, but the command can only end when the function has ended.</p></li>
       <li><h3>The task failed: try again?</h3>
         <p>You can allow retries for problems that pass, such as a lost connection. Unless you do, there are
           <span data-fact="default-retries">0</span>. evalkit waits <span data-fact="first-wait">1</span> second before the
