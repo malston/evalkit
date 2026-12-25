@@ -1,0 +1,768 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="What a run of evalkit does, when a case passes, what counts as a regression, and what each exit code means.">
+<title>How evalkit works</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --page: light-dark(#f6f8f8, #12181b);
+  --panel: light-dark(#ffffff, #1b2327);
+  --sunk: light-dark(#e9eeee, #263136);
+  --line: light-dark(#c3cecf, #3c4a50);
+  --control-line: light-dark(#6f7f83, #82949a);
+  --text: light-dark(#172124, #e4ebec);
+  --quiet: light-dark(#4b5b60, #a9b8bc);
+  --accent: light-dark(#0b6170, #79cfdd);
+  --on-accent: light-dark(#ffffff, #0d1a1d);
+  --good: light-dark(#1d6b34, #86d79c);
+  --bad: light-dark(#a62b22, #ffa59b);
+  --unsure: light-dark(#7a4d00, #edc268);
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+* { box-sizing: border-box; }
+html { scroll-padding-top: 1rem; }
+body { margin: 0; background: var(--page); color: var(--text); font: 1rem/1.6 system-ui, sans-serif; }
+h1, h2, h3 { line-height: 1.25; margin: 0 0 0.75rem; }
+h1 { font-size: 1.25rem; }
+h2 { font-size: 1.625rem; }
+h3 { font-size: 1.0625rem; }
+p, ul, ol, dl { margin: 0 0 1rem; }
+a { color: var(--accent); }
+code { font-family: var(--mono); font-size: 0.9em; background: var(--sunk); padding: 0.1em 0.3em;
+  border-radius: 3px; overflow-wrap: anywhere; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+button, select { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--control-line);
+  border-radius: 4px; padding: 0.25rem 0.75rem; min-height: 2.25rem; }
+button { cursor: pointer; }
+button:hover, summary:hover { background: var(--sunk); }
+.skip { position: absolute; left: -100vw; }
+.skip:focus { left: 1rem; top: 1rem; z-index: 2; background: var(--panel); padding: 0.5rem 1rem; }
+
+.frame { display: grid; grid-template-columns: 15rem minmax(0, 1fr); min-height: 100vh; }
+.side { background: var(--panel); border-right: 1px solid var(--line); padding: 1.5rem 1.25rem; position: sticky; top: 0;
+  height: 100vh; overflow-y: auto; }
+.side nav p { margin: 1.5rem 0 0.25rem; color: var(--quiet); font-size: 0.875rem; font-weight: 600; }
+.side ul { list-style: none; margin: 0; padding: 0; }
+.side nav a { display: block; padding: 0.375rem 0; }
+#menu-button { display: none; }
+main { padding: 2.5rem 2.5rem 5rem; max-width: 62rem; }
+section + section { margin-top: 4rem; padding-top: 2.5rem; border-top: 1px solid var(--line); }
+section > p, section > ul, section > ol { max-width: 44rem; }
+section > footer { margin-top: 1.5rem; color: var(--quiet); font-size: 0.875rem; }
+
+.ideas { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0.5rem 1.25rem; max-width: 44rem; }
+.ideas dt { font-weight: 600; }
+.ideas dd { margin: 0; }
+.path { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1.75rem;
+  max-width: none !important; }
+.path li { background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 0.75rem 1rem; position: relative; }
+.path li + li::before { content: "\2192" / ""; position: absolute; left: -1.5rem; top: 50%; translate: 0 -50%; color: var(--quiet); }
+.path h3 { color: var(--quiet); font-size: 0.875rem; margin-bottom: 0.25rem; }
+.path p { margin: 0 0 0.25rem; }
+
+.steps { list-style: none; padding: 0; counter-reset: step; }
+.steps li { counter-increment: step; border: 1px solid var(--line); background: var(--panel); margin-bottom: -1px; }
+.steps summary { cursor: pointer; padding: 0.625rem 1rem; font-weight: 600; }
+.steps summary::before { content: counter(step) ". "; }
+.steps details p { margin: 0; padding: 0 1rem 1rem; }
+
+.tryit { border: 1px solid var(--line); border-radius: 4px; background: var(--panel); }
+.tryit > div { padding: 1rem 1.25rem; }
+.tryit > div + div { border-top: 1px solid var(--line); }
+.madeup { color: var(--quiet); font-size: 0.875rem; margin: 0 0 0.75rem; }
+.tryit label, .tryit th { font-weight: 600; font-size: 0.9375rem; }
+.row { display: flex; flex-wrap: wrap; gap: 0.75rem 1.5rem; align-items: center; margin: 0 0 1rem; }
+.row:last-child { margin-bottom: 0; }
+.wide { overflow-x: auto; margin: 0 0 1rem; }
+table { border-collapse: collapse; }
+th, td { text-align: left; padding: 0.375rem 1rem 0.375rem 0; }
+td select { padding: 0.25rem 0.375rem; }
+input[type="checkbox"] { width: 1.25rem; height: 1.25rem; accent-color: var(--accent); vertical-align: middle; margin: 0 0.25rem 0 0; }
+.answer { font-size: 1.25rem; font-weight: 600; margin: 0 0 0.5rem; }
+[data-tone]::before { font-family: var(--mono); margin-right: 0.4em; }
+[data-tone="good"] { color: var(--good); }
+[data-tone="bad"] { color: var(--bad); }
+[data-tone="unsure"] { color: var(--unsure); }
+[data-tone="good"]::before { content: "+" / ""; }
+[data-tone="bad"]::before { content: "\2212" / ""; }
+[data-tone="unsure"]::before { content: "~" / ""; }
+.codes { margin: 0 0 1rem; max-width: 44rem; }
+.codes th, .codes td { border-bottom: 1px solid var(--line); vertical-align: top; }
+.codes td:first-child { font: 600 1.25rem var(--mono); }
+.examples { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0 0 1rem; }
+fieldset { border: 1px solid var(--line); border-radius: 4px; margin: 0 0 1rem; padding: 0.25rem 1rem 0.5rem; min-width: 0; }
+legend { font-weight: 600; padding: 0 0.375rem; }
+.slides { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(17rem, 100%), 1fr)); gap: 0 2rem; }
+.slide { display: grid; grid-template-columns: minmax(5.5rem, 8.5rem) minmax(3rem, 1fr) 4.5rem; gap: 0.5rem; align-items: center;
+  margin: 0; min-height: 2.25rem; }
+.slide input { width: 100%; accent-color: var(--accent); }
+/* This part is taller than a window, so its answer line stays at the edge when it would be out of view. The margins keep
+   the control that has the focus from under it. */
+#change-answer { position: sticky; top: 0; bottom: 0; margin: 0; padding: 0.75rem 1.25rem; background: var(--panel);
+  border-block: 1px solid var(--line); }
+#change-try :is(input, button) { scroll-margin-block: 4.5rem; }
+.checks { list-style: none; padding: 0; margin: 0; }
+.checks li { padding: 0.25rem 0; }
+
+@media (max-width: 52rem) {
+  html { scroll-padding-top: 4.5rem; }
+  .frame { display: block; }
+  .side { height: auto; max-height: 100vh; border-right: 0; border-bottom: 1px solid var(--line); padding: 0.5rem 1rem; z-index: 1; }
+  .side h1 { margin: 0; flex: 1; font-size: 1.0625rem; }
+  .bar button { padding: 0.25rem 0.5rem; }
+  .bar { display: flex; align-items: center; gap: 0.5rem; min-height: 3.25rem; }
+  .js #menu-button { display: block; }
+  .js .side nav:not(.open) { display: none; }
+  main { padding: 1.5rem 1rem 4rem; }
+  .tryit > div { padding: 1rem 0.75rem; }
+  fieldset { padding: 0.25rem 0.5rem 0.5rem; }
+  #change-answer { top: 4.25rem; padding: 0.5rem 0.75rem; font-size: 1.0625rem; }
+  th, td { padding-right: 0.5rem; }
+  .path { grid-template-columns: minmax(0, 1fr); }
+  .path li + li::before { left: 1rem; top: -0.875rem; content: "\2193" / ""; }
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#content">Skip to the content</a>
+<div class="frame">
+<header class="side">
+  <div class="bar">
+    <h1>How evalkit works</h1>
+    <button type="button" id="theme-button">Dark colors</button>
+    <button type="button" id="menu-button" aria-expanded="false" aria-controls="menu">Menu</button>
+  </div>
+  <nav id="menu" aria-label="Sections">
+    <p>Start here</p>
+    <ul>
+      <li><a href="#overview">What evalkit does</a></li>
+      <li><a href="#run">The steps of one run</a></li>
+    </ul>
+    <p>Try it</p>
+    <ul>
+      <li><a href="#case">Does the case pass?</a></li>
+      <li><a href="#change">What changed between two runs?</a></li>
+      <li><a href="#exit">Which exit code?</a></li>
+    </ul>
+  </nav>
+</header>
+
+<main id="content" tabindex="-1">
+
+<section id="overview" aria-labelledby="overview-title">
+  <h2 id="overview-title">What evalkit does</h2>
+  <p>You change a prompt, a model or a tool in an AI system. Did its answers get better or worse?
+    <a href="https://github.com/malston/evalkit">evalkit</a> is a small Python framework that helps you find out. It
+    gives the system a fixed list of inputs, grades each answer, saves the grades, and compares them with those of an
+    earlier run.</p>
+  <h3>The few ideas behind it</h3>
+  <dl class="ideas">
+    <dt>Case</dt><dd>One input to try, usually with the answer that you expect.</dd>
+    <dt>Task</dt><dd>The system that you test: a Python function that takes an input and returns an answer.</dd>
+    <dt>Scorer</dt><dd>Code that grades one answer. It gives a score from 0 to 1, and it says whether the answer passed.
+      One answer can get grades from several scorers.</dd>
+    <dt>Eval</dt><dd>A list of cases, a task and its scorers together, written down in a Python file.</dd>
+    <dt>Run</dt><dd>The task tries every case, and every answer gets its grades. Each run is saved, so that you can compare
+      the next one with it.</dd>
+  </dl>
+  <h3>One case from start to end</h3>
+  <p>The task here reads a line of a recipe and names the item to buy.</p>
+  <ol class="path">
+    <li><h3>Case</h3><p>Input: <code data-fact="eggs-input">3 large eggs</code></p>
+      <p>Expected: <code data-fact="eggs-expected">eggs</code></p></li>
+    <li><h3>The task answers</h3><p><code data-fact="eggs-output">{"item": "large eggs", "amount": "3", "unit": ""}</code></p></li>
+    <li><h3>Two scorers grade it</h3><p>Right item: <strong data-fact="eggs-item">0, failed</strong></p>
+      <p>Right format: <strong data-fact="eggs-format">1, passed</strong></p></li>
+    <li><h3>The case as a whole</h3><p>Average score: <strong data-fact="eggs-average">0.5</strong></p>
+      <p>Result: <strong data-fact="eggs-verdict">passed</strong></p></li>
+  </ol>
+  <p>The item is wrong, and still the case passed, because the average was high enough. You decide how strict a case is.
+    The numbers come from a real run of an example in the repository. No AI model gave the answer: a small program stands
+    in for one.</p>
+  <footer>Based on
+    <a href="https://github.com/malston/evalkit/blob/main/README.md">README.md</a>,
+    <a href="https://github.com/malston/evalkit/blob/main/docs/why-evalkit.md#what-an-eval-is">docs/why-evalkit.md</a> and
+    <a href="https://github.com/malston/evalkit/blob/main/examples/recipes.py">examples/recipes.py</a>.</footer>
+</section>
+
+<section id="run" aria-labelledby="run-title">
+  <h2 id="run-title">The steps of one run</h2>
+  <p>One command does all of it: <code>evalkit run my_eval.py</code>. Choose a step to see what happens there.</p>
+  <ol class="steps">
+    <li><details name="step" open><summary>Read the eval file</summary>
+      <p>evalkit loads your Python file and finds the evals in it. If the file has a mistake, such as an import that fails,
+        the command stops here. No task has run yet, so the mistake costs nothing.</p></details></li>
+    <li><details name="step"><summary>Load the cases</summary>
+      <p>It reads the cases from a JSON, JSONL or CSV file. You can ask for some of them only, such as the first 50 or those
+        with a certain tag. When the file holds several evals, this happens for all of them before the first task
+        runs.</p></details></li>
+    <li><details name="step"><summary>Run the task on each case</summary>
+      <p>Several cases run at the same time. If the task fails on a case, or takes longer than you allow, evalkit writes down
+        the error, gives that case a 0 from every scorer, and goes on with the others.</p></details></li>
+    <li><details name="step"><summary>Grade each answer</summary>
+      <p>As soon as an answer is there, it goes to every scorer. From their grades evalkit decides whether the case passes:
+        <a href="#overview">the eggs above</a> are an example.</p></details></li>
+    <li><details name="step"><summary>Check the run as a whole</summary>
+      <p>When the last case is done, evalkit asks two questions. Did too many cases end in an error? Did each scorer reach the
+        minimum that you set for it, if you set one?</p></details></li>
+    <li><details name="step"><summary>Save the results</summary>
+      <p>A new folder gets <code>run.json</code>, with the settings and the totals, and <code>results.jsonl</code>, with every
+        answer and its grades. This happens once, after the whole run. If you stop a run before that, nothing of
+        it is saved.</p></details></li>
+    <li><details name="step"><summary>Compare with an earlier run</summary>
+      <p>evalkit looks for the newest earlier run of the same eval that used the same selection of cases, tried each case the
+        same number of times, and did not have too many errors. That run is the <strong>baseline</strong>. evalkit then
+        lists which cases got worse and which got better. The very first run has no baseline, so it skips this step.</p></details></li>
+    <li><details name="step"><summary>Write the report and finish</summary>
+      <p>The folder also gets <code>report.md</code>, the report for you to read. The command ends with an exit code: a number
+        that tells a script whether all checks passed.</p></details></li>
+  </ol>
+  <footer>Based on
+    <a href="https://github.com/malston/evalkit/blob/main/src/evalkit/cli.py">src/evalkit/cli.py</a>,
+    <a href="https://github.com/malston/evalkit/blob/main/src/evalkit/runner.py">src/evalkit/runner.py</a> and
+    <a href="https://github.com/malston/evalkit/blob/main/docs/guide.md#running-an-eval-with-one-command">docs/guide.md</a>.</footer>
+</section>
+
+<section id="case" aria-labelledby="case-title">
+  <h2 id="case-title">Does the case pass?</h2>
+  <p>A scorer says two things about an answer: a score from 0 to 1, and whether the answer passed. Each scorer has its own
+    idea of what is good enough, so a score of 0.5 can be a pass for one and not for another. A case uses both. It passes
+    when all of this is true:</p>
+  <ul>
+    <li>The task gave an answer.</li>
+    <li>The average of the scores reaches the <strong>case threshold</strong>, which is
+      <span data-fact="default-case-threshold">0.5</span> unless you change it.</li>
+    <li>Every scorer that you marked as <strong>required</strong> passed.</li>
+  </ul>
+  <p>A <strong>weight</strong> makes a score count more in the average. A weight of 0 leaves it out.</p>
+  <div class="tryit" id="case-try">
+    <div role="group" aria-label="Scores of one case">
+      <p class="madeup">Made-up numbers: no run gave them. Change them and see what evalkit would say.</p>
+      <div class="wide">
+        <table>
+          <thead><tr><th scope="col">Scorer</th><th scope="col">Score</th><th scope="col">Passed</th>
+            <th scope="col">Required</th><th scope="col">Weight</th></tr></thead>
+          <tbody>
+          <tr id="scorer-a"><th scope="row">Scorer A</th>
+            <td><select name="score" aria-label="Scorer A: score"><option value="0" selected>0</option><option value="0.25">0.25</option><option value="0.5">0.5</option><option value="0.75">0.75</option><option value="1">1</option></select></td>
+            <td><input type="checkbox" name="passed" aria-label="Scorer A: passed"></td>
+            <td><input type="checkbox" name="required" aria-label="Scorer A: required"></td>
+            <td><select name="weight" aria-label="Scorer A: weight"><option value="0">0</option><option value="1" selected>1</option><option value="2">2</option><option value="3">3</option></select></td></tr>
+          <tr id="scorer-b"><th scope="row">Scorer B</th>
+            <td><select name="score" aria-label="Scorer B: score"><option value="0">0</option><option value="0.25">0.25</option><option value="0.5">0.5</option><option value="0.75">0.75</option><option value="1" selected>1</option></select></td>
+            <td><input type="checkbox" name="passed" aria-label="Scorer B: passed" checked></td>
+            <td><input type="checkbox" name="required" aria-label="Scorer B: required"></td>
+            <td><select name="weight" aria-label="Scorer B: weight"><option value="0">0</option><option value="1" selected>1</option><option value="2">2</option><option value="3">3</option></select></td></tr>
+          <tr id="scorer-c"><th scope="row">Scorer C</th>
+            <td><select name="score" aria-label="Scorer C: score"><option value="0">0</option><option value="0.25">0.25</option><option value="0.5" selected>0.5</option><option value="0.75">0.75</option><option value="1">1</option></select></td>
+            <td><input type="checkbox" name="passed" aria-label="Scorer C: passed"></td>
+            <td><input type="checkbox" name="required" aria-label="Scorer C: required"></td>
+            <td><select name="weight" aria-label="Scorer C: weight"><option value="0">0</option><option value="1" selected>1</option><option value="2">2</option><option value="3">3</option></select></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="row"><label><input type="checkbox" id="third-scorer"> Use scorer C</label>
+        <label>Case threshold <select name="threshold" id="case-threshold"><option value="0">0</option><option value="0.25">0.25</option><option value="0.5">0.5</option><option value="0.75">0.75</option><option value="1">1</option></select></label>
+        <label><input type="checkbox" name="task-failed" id="task-failed"> The task failed, so there is no answer</label></p>
+    </div>
+    <div>
+      <p class="answer" id="case-answer" role="status"></p>
+      <ul class="checks" id="case-checks"></ul>
+    </div>
+  </div>
+  <footer>Based on
+    <a href="https://github.com/malston/evalkit/blob/main/src/evalkit/runner.py">src/evalkit/runner.py</a> and
+    <a href="https://github.com/malston/evalkit/blob/main/docs/guide.md#when-a-case-passes">docs/guide.md</a>, which shows
+    where to set the threshold, the weights and the required scorers.</footer>
+</section>
+
+<section id="change" aria-labelledby="change-title">
+  <h2 id="change-title">What changed between two runs?</h2>
+  <p>Ask an AI system the same thing twice, and it can be right once and wrong once. So evalkit can run every case several
+    times. Each time is a <strong>trial</strong>. A case that passes some of its trials and fails others is
+    <strong>flaky</strong>. The next run can give it another number of passes by pure chance.</p>
+  <p>So when evalkit compares a new run with an earlier one, the <strong>baseline</strong>, a small move does not count. For
+    each scorer:</p>
+  <ul>
+    <li>A case <strong>regressed</strong> when it lost at least the square root of its number of trials, and
+      <strong>improved</strong> when it gained that many. Smaller moves are <strong>within noise</strong>.</li>
+    <li>The <strong>suite check</strong> asks the same about the total over all cases. It finds a change that hurts every
+      case a little. It stays silent when a case already counts in the same direction.</li>
+    <li>A failed trial can come from an error, such as a lost connection, and not from a worse answer. If a change would
+      not count with the errored trials taken as passes, it is labelled <strong>errored</strong> and does not count.</li>
+    <li>With one trial per case there is no room for noise: every change counts, and an error is a failure.</li>
+    <li>You can demand that a scorer <strong>must always pass</strong>, by setting the lowest pass rate you accept for it, or
+      the lowest share of cases that pass every trial, to 1.0. Then one lost trial is a regression. evalkit looks at what
+      you set for the newer run.</li>
+  </ul>
+  <div class="tryit" id="change-try">
+    <div role="group" aria-label="The two runs">
+      <p class="madeup">Made-up numbers: no run gave them. They are the trials that one scorer passed. An errored trial here
+        is one in which the task failed, so it did not pass.</p>
+      <p class="examples">
+        <button type="button" data-example="one-drop">One case drops a lot</button>
+        <button type="button" data-example="all-drop">Every case drops a little</button>
+        <button type="button" data-example="both-ways">One up, one down</button>
+        <button type="button" data-example="errors">Errors in the new run</button>
+      </p>
+      <div class="slides">
+        <p class="slide"><label for="change-trials">Trials per case</label><input type="range" id="change-trials" name="trials" min="1" max="10" value="5"><span></span></p>
+        <p class="slide"><label for="change-count">Number of cases</label><input type="range" id="change-count" name="case-count" min="1" max="4" value="3"><span></span></p>
+      </div>
+      <p class="row"><label><input type="checkbox" name="must-always-pass" id="change-always"> This scorer must always
+        pass</label></p>
+    </div>
+    <p class="answer" id="change-answer" role="status"></p>
+    <div><ul class="checks" id="change-details"></ul></div>
+    <div role="group" aria-label="The cases">
+      <fieldset id="change-a"><legend>Case A</legend><div class="slides">
+        <p class="slide"><label for="a-before-passed">Baseline, passed</label><input type="range" id="a-before-passed" name="before-passed" min="0" max="10" value="5"><span></span></p>
+        <p class="slide"><label for="a-after-passed">New run, passed</label><input type="range" id="a-after-passed" name="after-passed" min="0" max="10" value="2"><span></span></p>
+        <p class="slide"><label for="a-before-errored">Baseline, errored</label><input type="range" id="a-before-errored" name="before-errored" min="0" max="10" value="0"><span></span></p>
+        <p class="slide"><label for="a-after-errored">New run, errored</label><input type="range" id="a-after-errored" name="after-errored" min="0" max="10" value="0"><span></span></p>
+      </div></fieldset>
+      <fieldset id="change-b"><legend>Case B</legend><div class="slides">
+        <p class="slide"><label for="b-before-passed">Baseline, passed</label><input type="range" id="b-before-passed" name="before-passed" min="0" max="10" value="3"><span></span></p>
+        <p class="slide"><label for="b-after-passed">New run, passed</label><input type="range" id="b-after-passed" name="after-passed" min="0" max="10" value="4"><span></span></p>
+        <p class="slide"><label for="b-before-errored">Baseline, errored</label><input type="range" id="b-before-errored" name="before-errored" min="0" max="10" value="0"><span></span></p>
+        <p class="slide"><label for="b-after-errored">New run, errored</label><input type="range" id="b-after-errored" name="after-errored" min="0" max="10" value="0"><span></span></p>
+      </div></fieldset>
+      <fieldset id="change-c"><legend>Case C</legend><div class="slides">
+        <p class="slide"><label for="c-before-passed">Baseline, passed</label><input type="range" id="c-before-passed" name="before-passed" min="0" max="10" value="5"><span></span></p>
+        <p class="slide"><label for="c-after-passed">New run, passed</label><input type="range" id="c-after-passed" name="after-passed" min="0" max="10" value="5"><span></span></p>
+        <p class="slide"><label for="c-before-errored">Baseline, errored</label><input type="range" id="c-before-errored" name="before-errored" min="0" max="10" value="0"><span></span></p>
+        <p class="slide"><label for="c-after-errored">New run, errored</label><input type="range" id="c-after-errored" name="after-errored" min="0" max="10" value="0"><span></span></p>
+      </div></fieldset>
+      <fieldset id="change-d"><legend>Case D</legend><div class="slides">
+        <p class="slide"><label for="d-before-passed">Baseline, passed</label><input type="range" id="d-before-passed" name="before-passed" min="0" max="10" value="5"><span></span></p>
+        <p class="slide"><label for="d-after-passed">New run, passed</label><input type="range" id="d-after-passed" name="after-passed" min="0" max="10" value="5"><span></span></p>
+        <p class="slide"><label for="d-before-errored">Baseline, errored</label><input type="range" id="d-before-errored" name="before-errored" min="0" max="10" value="0"><span></span></p>
+        <p class="slide"><label for="d-after-errored">New run, errored</label><input type="range" id="d-after-errored" name="after-errored" min="0" max="10" value="0"><span></span></p>
+      </div></fieldset>
+    </div>
+  </div>
+  <footer>Based on
+    <a href="https://github.com/malston/evalkit/blob/main/src/evalkit/trials.py">src/evalkit/trials.py</a>,
+    <a href="https://github.com/malston/evalkit/blob/main/src/evalkit/compare.py">src/evalkit/compare.py</a>,
+    <a href="https://github.com/malston/evalkit/blob/main/src/evalkit/report.py">src/evalkit/report.py</a> and
+    <a href="https://github.com/malston/evalkit/blob/main/docs/guide.md#comparing-runs-with-trials">docs/guide.md</a>. Why
+    chance matters is in
+    <a href="https://github.com/malston/evalkit/blob/main/docs/why-evalkit.md#trials-and-flaky-cases">docs/why-evalkit.md</a>.</footer>
+</section>
+
+<section id="exit" aria-labelledby="exit-title">
+  <h2 id="exit-title">Which exit code?</h2>
+  <p>Every command leaves a number behind when it ends, its <strong>exit code</strong>. A script can read it to decide whether
+    to go on, for example whether a change may be released.</p>
+  <table class="codes">
+    <thead><tr><th scope="col">Code</th><th scope="col">What <code>evalkit run</code> says with it</th></tr></thead>
+    <tbody>
+      <tr><td data-fact="exit-ok">0</td><td>Every check passed.</td></tr>
+      <tr><td data-fact="exit-fail">1</td><td>At least one check failed. The report and the terminal name each one.</td></tr>
+      <tr><td data-fact="exit-usage">2</td><td>Something is set up wrong, such as a misspelled name in the eval file. It says
+        nothing about the quality of the answers.</td></tr>
+    </tbody>
+  </table>
+  <p>These are the checks:</p>
+  <ul>
+    <li><strong>Errors.</strong> The run fails when the share of trials with an error is above the limit, which is
+      <span data-fact="default-error-limit">5%</span> unless you change it. It also fails, at any limit, when the task failed
+      every time.</li>
+    <li><strong>Your minimums.</strong> You can set a lowest <strong>pass rate</strong> for a scorer: the share of all trials
+      that passed. You can also set a lowest <strong>pass^k</strong>: the share of cases that passed every one of their
+      trials. The run fails below either. Without a minimum, wrong answers fail the run only as a
+      regression, which is the next check.</li>
+    <li><strong>Regressions.</strong> A case that regressed, or a drop that the suite check found, fails the run only when
+      you add <code>--fail-on-regression</code> to the command.</li>
+  </ul>
+  <div class="tryit" id="exit-try">
+    <div role="group" aria-label="One run with one scorer">
+      <p class="madeup">Made-up numbers: no run gave them. The page hands out the errors first and then the wrong answers, one to
+        each case in turn. An error here is a task that failed. An error in a scorer counts for the limit too.</p>
+      <p class="examples">
+        <button type="button" data-example="one-in-20">1 error in 20 cases</button>
+        <button type="button" data-example="one-in-19">1 error in 19 cases</button>
+        <button type="button" data-example="one-lost">One lost trial, pass^k at 100%</button>
+        <button type="button" data-example="all-drop">Every case drops a little</button>
+      </p>
+      <div class="slides">
+        <p class="slide"><label for="exit-cases">Number of cases</label><input type="range" id="exit-cases" name="exit-cases" min="1" max="20" value="10"><span></span></p>
+        <p class="slide"><label for="exit-trials">Trials per case</label><input type="range" id="exit-trials" name="exit-trials" min="1" max="5" value="1"><span></span></p>
+        <p class="slide"><label for="exit-wrong">Wrong answers</label><input type="range" id="exit-wrong" name="wrong" min="0" max="100" value="1"><span></span></p>
+        <p class="slide"><label for="exit-errored">Errors</label><input type="range" id="exit-errored" name="exit-errored" min="0" max="100" value="0"><span></span></p>
+      </div>
+      <p class="row"><label>Error limit <select name="error-limit" id="exit-limit"><option value="0">0%</option><option value="0.05">5%</option><option value="0.1">10%</option><option value="0.25">25%</option><option value="0.5">50%</option><option value="1">100%</option></select></label>
+        <label>Lowest pass rate <select name="pass-rate" id="exit-rate"><option value="null">none</option><option value="0.5">50%</option><option value="0.75">75%</option><option value="0.8">80%</option><option value="0.9" selected>90%</option><option value="0.95">95%</option><option value="1">100%</option></select></label>
+        <label>Lowest pass^k <select name="pass-hat-k" id="exit-hat-k"><option value="null">none</option><option value="0.5">50%</option><option value="0.75">75%</option><option value="0.8">80%</option><option value="0.9">90%</option><option value="0.95">95%</option><option value="1">100%</option></select></label></p>
+      <p class="row"><label><input type="checkbox" name="baseline" id="exit-baseline"> Compare with an earlier run in which every
+          trial passed</label>
+        <label><input type="checkbox" name="fail-on-regression" id="exit-flag"> Use <code>--fail-on-regression</code></label>
+        <label><input type="checkbox" name="setup-mistake" id="exit-mistake"> The eval file sets a minimum for a scorer that does
+          not exist</label></p>
+    </div>
+    <div>
+      <p class="answer" id="exit-answer" role="status"></p>
+      <ul class="checks" id="exit-details"></ul>
+    </div>
+  </div>
+  <footer>Based on
+    <a href="https://github.com/malston/evalkit/blob/main/src/evalkit/cli.py">src/evalkit/cli.py</a>,
+    <a href="https://github.com/malston/evalkit/blob/main/src/evalkit/spec.py">src/evalkit/spec.py</a>,
+    <a href="https://github.com/malston/evalkit/blob/main/src/evalkit/runner.py">src/evalkit/runner.py</a> and
+    <a href="https://github.com/malston/evalkit/blob/main/docs/guide.md#exit-codes-and-thresholds">docs/guide.md</a>, which has
+    every option.</footer>
+</section>
+
+</main>
+</div>
+
+<noscript><p>The parts to try need JavaScript. The rest of the page works without it.</p></noscript>
+
+<!-- evalkit's rules once more, in JavaScript. tests/test_interactive_page.py runs this block and compares every
+     answer with evalkit's, so nothing here touches the page, and no rule is worked out anywhere else in it. -->
+<script id="rules">
+const rules = (() => {
+  "use strict";
+  const sum = (numbers) => numbers.reduce((a, b) => a + b, 0);
+
+  // Python rounds 6.25 to the even 6.2, and toFixed(1) rounds it up. Among halves, only .25 differs.
+  function percent(share) {
+    const p = share * 100;
+    return (p % 1 === 0.25 ? Math.floor(p) + ".2" : p.toFixed(1)) + "%";
+  }
+
+  function caseVerdict({ scorers, threshold, taskFailed }) {
+    const weights = sum(scorers.map((s) => s.weight));
+    if (weights === 0) return { setupMistake: true };
+    const average = taskFailed ? 0 : sum(scorers.map((s) => s.score * s.weight)) / weights;
+    const reasons = [];
+    if (taskFailed) {
+      reasons.push("task");
+    } else {
+      if (average < threshold) reasons.push("average");
+      if (scorers.some((s) => s.required && !s.passed)) reasons.push("required");
+    }
+    return { average, averageText: percent(average), passed: reasons.length === 0, reasons };
+  }
+
+  // How many trials must be lost or gained before a change counts.
+  const smallestMove = (trials, mustAlwaysPass) => (mustAlwaysPass ? 1 : Math.ceil(Math.sqrt(trials)));
+
+  function compareRuns({ trials, cases, mustAlwaysPass }) {
+    const direction = (move, outOf) => (Math.abs(move) < smallestMove(outOf, mustAlwaysPass) ? 0 : Math.sign(move));
+
+    function change(before, after, outOf) {
+      const move = after.passed - before.passed;
+      if (move === 0) return "no change";
+      const counts = direction(move, outOf);
+      if (counts === 0) return "within noise";
+      // With one trial per case, an error counts as a failure.
+      if (trials > 1 && direction(move + after.errored - before.errored, outOf) !== counts) return "errored";
+      return counts < 0 ? "regressed" : "improved";
+    }
+
+    const flaky = (run) => run.passed > 0 && run.passed < trials;
+    const words = cases.map((c) => change(c.before, c.after, trials));
+
+    const add = (run) => ({ passed: sum(cases.map((c) => c[run].passed)), errored: sum(cases.map((c) => c[run].errored)) });
+    const before = add("before"), after = add("after"), outOf = trials * cases.length;
+    let total = change(before, after, outOf);
+    if (total === "no change" || total === "within noise") total = "none";
+    else if (words.includes(after.passed < before.passed ? "regressed" : "improved")) total = "silent";
+
+    const worse = words.includes("regressed") || total === "regressed";
+    const better = words.includes("improved") || total === "improved";
+    const moved = words.some((word) => word !== "no change");
+    return {
+      needed: smallestMove(trials, mustAlwaysPass),
+      cases: cases.map((c, i) => ({ change: words[i], flakyBefore: flaky(c.before), flakyAfter: flaky(c.after) })),
+      total: { change: total, before: before.passed, after: after.passed, outOf,
+               needed: smallestMove(outOf, mustAlwaysPass) },
+      verdict: worse && better ? "Mixed" : worse ? "Worse" : better ? "Better" : moved ? "Within noise" : "No change",
+    };
+  }
+
+  // Reasons and `fell` are in the words that evalkit prints.
+  function exitCode({ cases, trials, wrong, errored, maxErrorRate, passRate, passHatK, baseline, failOnRegression,
+                      setupMistake }) {
+    if (setupMistake) return { code: 2, reasons: [] };
+    const all = cases * trials;
+    // Handed out one to each case in turn, the errors first.
+    const share = (n, i) => Math.floor(n / cases) + (i < n % cases ? 1 : 0);
+    const runs = Array.from({ length: cases }, (_, i) => (
+      { passed: trials - share(errored + wrong, i), errored: share(errored, i) }));
+    const passed = all - errored - wrong;
+    const always = runs.filter((run) => run.passed === trials).length;
+
+    const reasons = [];
+    const errors = `${errored} of ${all} ${trials > 1 ? "trials" : "cases"} (${percent(errored / all)}) had errors`;
+    if (errored === all) {
+      reasons.push(`Every task failed: ${errors}, so there are no scores to read.`);
+    } else if (errored / all > maxErrorRate) {
+      reasons.push(`${errors}, above the ${(maxErrorRate * 100).toFixed(0)}% limit, so the scores are not trustworthy.`);
+    }
+    const tooLow = (name, rate, minimum) => {
+      if (minimum !== null && rate < minimum) {
+        reasons.push(`correct: ${name} ${percent(rate)} is below the threshold ${percent(minimum)}`);
+      }
+    };
+    tooLow("pass rate", passed / all, passRate);
+    tooLow("pass^k", always / cases, passHatK);
+
+    let regressed = 0, fell = null;
+    if (baseline) {
+      const { cases: changes, total } = compareRuns({
+        trials, cases: runs.map((after) => ({ before: { passed: trials, errored: 0 }, after })),
+        mustAlwaysPass: passRate === 1 || passHatK === 1 });
+      regressed = changes.filter((c) => c.change === "regressed").length;
+      if (total.change === "regressed") fell = `correct fell from ${all}/${all} to ${passed}/${all} across all cases`;
+    }
+    if (failOnRegression && regressed) reasons.push(`${regressed} case(s) regressed`);
+    if (failOnRegression && fell) reasons.push(fell);
+    return { code: reasons.length ? 1 : 0, reasons, regressed, fell, passed: [passed, all, percent(passed / all)],
+             always: [always, cases, percent(always / cases)], errors: [errored, all, percent(errored / all)] };
+  }
+
+  return { percent, caseVerdict, compareRuns, exitCode };
+})();
+</script>
+
+<script>
+"use strict";
+const byId = (id) => document.getElementById(id);
+
+// ---- the frame ----
+const root = document.documentElement;
+const systemDark = matchMedia("(prefers-color-scheme: dark)");
+const isDark = () => (root.dataset.theme ? root.dataset.theme === "dark" : systemDark.matches);
+const nameTheme = () => { byId("theme-button").textContent = isDark() ? "Light colors" : "Dark colors"; };
+byId("theme-button").addEventListener("click", () => {
+  root.dataset.theme = isDark() ? "light" : "dark";
+  nameTheme();
+});
+systemDark.addEventListener("change", nameTheme);
+nameTheme();
+
+const menu = byId("menu");
+const openMenu = (open) => {
+  menu.classList.toggle("open", open);
+  byId("menu-button").setAttribute("aria-expanded", open);
+};
+root.classList.add("js");
+byId("menu-button").addEventListener("click", () => openMenu(!menu.classList.contains("open")));
+menu.addEventListener("click", (event) => { if (event.target.closest("a")) openMenu(false); });
+
+// ---- the parts to try: read the controls, ask the rules, show the answer ----
+const fact = (name) => document.querySelector(`[data-fact="${name}"]`).textContent;
+const read = (control) => (control.type === "checkbox" ? control.checked : JSON.parse(control.value));
+const inRow = (row, name) => read(row.querySelector(`[name="${name}"]`));
+
+// A screen reader announces an answer line when its text is written, so the same text is not written again.
+function say(element, text, tone) {
+  if (element.textContent !== text) element.textContent = text;
+  if (tone) element.dataset.tone = tone; else delete element.dataset.tone;
+}
+
+// One line per [text, tone].
+function list(element, lines) {
+  element.replaceChildren(...lines.map(([text, tone]) => {
+    const item = document.createElement("li");
+    say(item, text, tone);
+    return item;
+  }));
+}
+
+function showCase() {
+  byId("scorer-c").hidden = !read(byId("third-scorer"));
+  const rows = ["scorer-a", "scorer-b", "scorer-c"].map(byId).filter((row) => !row.hidden);
+  const threshold = read(byId("case-threshold")), taskFailed = read(byId("task-failed"));
+  const result = rules.caseVerdict({
+    scorers: rows.map((row) => ({ score: inRow(row, "score"), passed: inRow(row, "passed"),
+      required: inRow(row, "required"), weight: inRow(row, "weight") })),
+    threshold, taskFailed,
+  });
+  const answer = byId("case-answer"), checks = byId("case-checks");
+  if (result.setupMistake) {
+    say(answer, "evalkit refuses to run this.", "unsure");
+    list(checks, [["At least one weight must be above 0, or there is nothing to average.", null]]);
+    return;
+  }
+  const tone = (rule) => (result.reasons.includes(rule) ? "bad" : "good");
+  const average = `The average is ${result.averageText} and the threshold ${rules.percent(threshold)}`;
+  say(answer, result.passed ? "The case passes." : "The case fails.", result.passed ? "good" : "bad");
+  list(checks, taskFailed
+    ? [["The task gave no answer. That fails the case, whatever the threshold. Every score counts as 0.", "bad"]]
+    : [["The task gave an answer.", "good"],
+       [result.reasons.includes("average") ? `${average}: too low.` : `${average}: high enough.`, tone("average")],
+       [result.reasons.includes("required") ? "A required scorer did not pass." : "No required scorer failed.",
+        tone("required")]]);
+}
+
+byId("case-threshold").value = fact("default-case-threshold");
+byId("case-try").addEventListener("input", showCase);
+showCase();
+
+// ---- two runs ----
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+// Sets the end of a slider, and pulls its value back when there is less room than that.
+function limit(slider, max, room = max) {
+  slider.max = max;
+  slider.value = Math.min(slider.value, room);
+}
+
+// Fills in controls one by one. `limits` runs after each, since the room for one can depend on the one before.
+function fill(values, limits) {
+  for (const [id, value] of values) {
+    if (byId(id).type === "checkbox") byId(id).checked = value;
+    else byId(id).value = String(value);
+    limits();
+  }
+}
+
+const changeRows = ["a", "b", "c", "d"].map((letter) => byId(`change-${letter}`));
+
+function limitChange() {
+  const trials = read(byId("change-trials"));
+  for (const row of changeRows) {
+    for (const run of ["before", "after"]) {
+      limit(row.querySelector(`[name="${run}-passed"]`), trials);
+      limit(row.querySelector(`[name="${run}-errored"]`), trials, trials - inRow(row, `${run}-passed`));
+    }
+  }
+}
+
+const CHANGE_WORDS = {
+  "regressed": ["regressed", "bad"], "improved": ["improved", "good"], "within noise": ["moved within noise", "unsure"],
+  "errored": ["is labelled errored", "unsure"], "no change": ["did not change", null],
+};
+
+function showChange() {
+  limitChange();
+  const trials = read(byId("change-trials"));
+  changeRows.forEach((row, i) => { row.hidden = i >= read(byId("change-count")); });
+  const rows = changeRows.filter((row) => !row.hidden);
+  const run = (row, name) => ({ passed: inRow(row, `${name}-passed`), errored: inRow(row, `${name}-errored`) });
+  const cases = rows.map((row) => ({ before: run(row, "before"), after: run(row, "after") }));
+  const result = rules.compareRuns({ trials, cases, mustAlwaysPass: read(byId("change-always")) });
+
+  for (const slider of byId("change-try").querySelectorAll("[type=range]")) {
+    const alone = ["trials", "case-count"].includes(slider.name);
+    say(slider.nextElementSibling, alone ? slider.value : `${slider.value} of ${trials}`);
+  }
+
+  const { needed, total, verdict } = result;
+  const names = rows.map((row) => row.querySelector("legend").textContent);
+  const tones = { "Better": "good", "Worse": "bad", "Mixed": "bad", "Within noise": "unsure", "No change": null };
+  say(byId("change-answer"), `The report opens with: ${verdict}.`, tones[verdict]);
+
+  const details = result.cases.map((c, i) => {
+    const [words, tone] = CHANGE_WORDS[c.change];
+    const flaky = c.flakyBefore && c.flakyAfter ? " Flaky in both runs." : c.flakyBefore ? " Flaky in the baseline."
+      : c.flakyAfter ? " Flaky in the new run." : "";
+    const why = c.change === "errored" ? " It would not count with the errored trials taken as passes." : "";
+    return [`${names[i]} ${words}: ${cases[i].before.passed} of ${trials}, then ${cases[i].after.passed} of ${trials}.${why}${flaky}`,
+      tone];
+  });
+  const totals = `${total.before} of ${total.outOf}, then ${total.after} of ${total.outOf}`;
+  details.push({
+    regressed: [`The suite check found a drop over all cases: ${totals}.`, "bad"],
+    improved: [`The suite check found a gain over all cases: ${totals}.`, "good"],
+    errored: [`The suite check labels the total errored: ${totals}. It would not count with the errored trials taken as passes.`,
+      "unsure"],
+    silent: [`The suite check stays silent: ${totals}. A case already counts in that direction.`, null],
+    none: [`The suite check found nothing over all cases: ${totals}.`, null],
+  }[total.change]);
+  details.push([`To count, a case has to gain or lose at least ${plural(needed, "trial")}, and the total over all cases at `
+    + `least ${total.needed}.`, null]);
+  list(byId("change-details"), details);
+}
+
+// Per case: passed and errored in the baseline, then in the new run.
+const CHANGE_EXAMPLES = {
+  "one-drop": [[5, 0, 2, 0], [3, 0, 4, 0], [5, 0, 5, 0]],
+  "all-drop": [[5, 0, 3, 0], [5, 0, 3, 0], [5, 0, 3, 0], [5, 0, 3, 0]],
+  "both-ways": [[1, 0, 5, 0], [5, 0, 1, 0]],
+  "errors": [[5, 0, 2, 3], [5, 0, 4, 1]],
+};
+for (const button of document.querySelectorAll("#change-try [data-example]")) {
+  button.addEventListener("click", () => {
+    const cases = CHANGE_EXAMPLES[button.dataset.example];
+    const names = ["before-passed", "before-errored", "after-passed", "after-errored"];
+    fill([["change-trials", 5], ["change-count", cases.length], ["change-always", false],
+      ...cases.flatMap((numbers, i) => numbers.map((n, j) => [`${"abcd"[i]}-${names[j]}`, n]))], limitChange);
+    showChange();
+  });
+}
+byId("change-try").addEventListener("input", showChange);
+showChange();
+
+// ---- the exit code ----
+function limitExit() {
+  const all = read(byId("exit-cases")) * read(byId("exit-trials"));
+  limit(byId("exit-wrong"), all);
+  limit(byId("exit-errored"), all, all - read(byId("exit-wrong")));
+}
+
+function showExit() {
+  limitExit();
+  const get = (name) => read(byId(`exit-${name}`));
+  const cases = get("cases"), trials = get("trials");
+  const result = rules.exitCode({
+    cases, trials, wrong: get("wrong"), errored: get("errored"), maxErrorRate: get("limit"), passRate: get("rate"),
+    passHatK: get("hat-k"), baseline: get("baseline"), failOnRegression: get("flag"), setupMistake: get("mistake"),
+  });
+  for (const name of ["cases", "trials"]) say(byId(`exit-${name}`).nextElementSibling, String(get(name)));
+  for (const name of ["wrong", "errored"]) {
+    say(byId(`exit-${name}`).nextElementSibling, `${get(name)} of ${cases * trials}`);
+  }
+
+  const { code, reasons } = result;
+  const answer = `Exit code ${code}: `;
+  if (!result.passed) {
+    say(byId("exit-answer"), `${answer}the setup is wrong.`, "unsure");
+    list(byId("exit-details"), [["evalkit finds this before the first task runs, so there is no run to check.", null]]);
+    return;
+  }
+  say(byId("exit-answer"), answer + (reasons.length ? `${plural(reasons.length, "check")} failed.` : "every check passed."),
+    reasons.length ? "bad" : "good");
+  const { regressed, fell, passed, always, errors } = result;
+  const rate = ([n, all, text]) => `${n} of ${all} (${text})`;
+  const drops = [...(regressed ? [plural(regressed, "regressed case")] : []), ...(fell ? ["a drop of the total"] : [])];
+  list(byId("exit-details"), [
+    ...reasons.map((reason) => [`evalkit prints: ${reason}`, "bad"]),
+    ...(drops.length && !get("flag")
+      ? [[`The report shows ${drops.join(" and ")}. Without --fail-on-regression that fails nothing.`, "unsure"]] : []),
+    [`Trials passed, the pass rate: ${rate(passed)}.`, null],
+    [`Cases that passed every trial, pass^k: ${rate(always)}.`, null],
+    [`Trials with an error: ${rate(errors)}.`, null],
+  ]);
+}
+
+const EXIT_EXAMPLES = {
+  "one-in-20": { cases: 20, trials: 1, errored: 1 },
+  "one-in-19": { cases: 19, trials: 1, errored: 1 },
+  "one-lost": { cases: 4, trials: 5, wrong: 1, "hat-k": 1 },
+  "all-drop": { cases: 4, trials: 5, wrong: 8, baseline: true, flag: true },
+};
+for (const button of document.querySelectorAll("#exit-try [data-example]")) {
+  button.addEventListener("click", () => {
+    const values = { cases: 1, trials: 1, wrong: 0, errored: 0, limit: DEFAULT_LIMIT, rate: null, "hat-k": null,
+      baseline: false, flag: false, mistake: false, ...EXIT_EXAMPLES[button.dataset.example] };
+    fill(Object.entries(values).map(([name, value]) => [`exit-${name}`, value]), limitExit);
+    showExit();
+  });
+}
+const DEFAULT_LIMIT = parseFloat(fact("default-error-limit")) / 100;
+byId("exit-limit").value = DEFAULT_LIMIT;
+byId("exit-try").addEventListener("input", showExit);
+showExit();
+</script>
+</body>
+</html>
