@@ -92,6 +92,18 @@ input[type="checkbox"] { width: 1.25rem; height: 1.25rem; accent-color: var(--ac
 [data-tone="good"]::before { content: "+" / ""; }
 [data-tone="bad"]::before { content: "\2212" / ""; }
 [data-tone="unsure"]::before { content: "~" / ""; }
+.examples { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0 0 1rem; }
+fieldset { border: 1px solid var(--line); border-radius: 4px; margin: 0 0 1rem; padding: 0.25rem 1rem 0.5rem; min-width: 0; }
+legend { font-weight: 600; padding: 0 0.375rem; }
+.slides { display: grid; grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr)); gap: 0 2rem; }
+.slide { display: grid; grid-template-columns: 8.5rem minmax(4rem, 1fr) 4.5rem; gap: 0.5rem; align-items: center;
+  margin: 0; min-height: 2.25rem; }
+.slide input { width: 100%; accent-color: var(--accent); }
+/* This part is taller than a window, so its answer line stays at the edge when it would be out of view. The margins keep
+   the control that has the focus from under it. */
+#change-answer { position: sticky; top: 0; bottom: 0; margin: 0; padding: 0.75rem 1.25rem; background: var(--panel);
+  border-block: 1px solid var(--line); }
+#change-try :is(input, button) { scroll-margin-block: 4.5rem; }
 .checks { list-style: none; padding: 0; margin: 0; }
 .checks li { padding: 0.25rem 0; }
 
@@ -130,6 +142,7 @@ input[type="checkbox"] { width: 1.25rem; height: 1.25rem; accent-color: var(--ac
     <p>Try it</p>
     <ul>
       <li><a href="#case">Does the case pass?</a></li>
+      <li><a href="#change">What changed between two runs?</a></li>
     </ul>
   </nav>
 </header>
@@ -263,6 +276,80 @@ input[type="checkbox"] { width: 1.25rem; height: 1.25rem; accent-color: var(--ac
     where to set the threshold, the weights and the required scorers.</footer>
 </section>
 
+<section id="change" aria-labelledby="change-title">
+  <h2 id="change-title">What changed between two runs?</h2>
+  <p>Ask an AI system the same thing twice, and it can be right once and wrong once. So evalkit can run every case several
+    times. Each time is a <strong>trial</strong>. A case that passes some of its trials and fails others is
+    <strong>flaky</strong>. The next run can give it another number of passes by pure chance.</p>
+  <p>So when evalkit compares a new run with an earlier one, the <strong>baseline</strong>, a small move does not count. For
+    each scorer:</p>
+  <ul>
+    <li>A case <strong>regressed</strong> when it lost at least the square root of its number of trials, and
+      <strong>improved</strong> when it gained that many. Smaller moves are <strong>within noise</strong>.</li>
+    <li>The <strong>suite check</strong> asks the same about the total over all cases. It finds a change that hurts every
+      case a little. It stays silent when a case already counts in the same direction.</li>
+    <li>A failed trial can come from an error, such as a lost connection, and not from a worse answer. If a change would
+      not count with the errored trials taken as passes, it is labelled <strong>errored</strong> and does not count.</li>
+    <li>With one trial per case there is no room for noise: every change counts, and an error is a failure.</li>
+    <li>You can demand that a scorer <strong>must always pass</strong>, by setting the lowest pass rate you accept for it, or
+      the lowest share of cases that pass every trial, to 1.0. Then one lost trial is a regression. evalkit looks at what
+      you set for the newer run.</li>
+  </ul>
+  <div class="tryit" id="change-try">
+    <div role="group" aria-label="The two runs">
+      <p class="madeup">Made-up numbers: no run gave them. They are the trials that one scorer passed. An errored trial here
+        is one in which the task failed, so it did not pass.</p>
+      <p class="examples">
+        <button type="button" data-example="one-drop">One case drops a lot</button>
+        <button type="button" data-example="all-drop">Every case drops a little</button>
+        <button type="button" data-example="both-ways">One up, one down</button>
+        <button type="button" data-example="errors">Errors in the new run</button>
+      </p>
+      <div class="slides">
+        <p class="slide"><label for="change-trials">Trials per case</label><input type="range" id="change-trials" name="trials" min="1" max="10" value="5"><output for="change-trials"></output></p>
+        <p class="slide"><label for="change-count">Number of cases</label><input type="range" id="change-count" name="case-count" min="1" max="4" value="3"><output for="change-count"></output></p>
+      </div>
+      <p class="row"><label><input type="checkbox" name="must-always-pass" id="change-always"> This scorer must always
+        pass</label></p>
+    </div>
+    <p class="answer" id="change-answer" role="status"></p>
+    <div><ul class="checks" id="change-details"></ul></div>
+    <div role="group" aria-label="The cases">
+      <fieldset id="change-a"><legend>Case A</legend><div class="slides">
+        <p class="slide"><label for="a-before-passed">Baseline, passed</label><input type="range" id="a-before-passed" name="before-passed" min="0" max="10" value="5"><output for="a-before-passed"></output></p>
+        <p class="slide"><label for="a-after-passed">New run, passed</label><input type="range" id="a-after-passed" name="after-passed" min="0" max="10" value="2"><output for="a-after-passed"></output></p>
+        <p class="slide"><label for="a-before-errored">Baseline, errored</label><input type="range" id="a-before-errored" name="before-errored" min="0" max="10" value="0"><output for="a-before-errored"></output></p>
+        <p class="slide"><label for="a-after-errored">New run, errored</label><input type="range" id="a-after-errored" name="after-errored" min="0" max="10" value="0"><output for="a-after-errored"></output></p>
+      </div></fieldset>
+      <fieldset id="change-b"><legend>Case B</legend><div class="slides">
+        <p class="slide"><label for="b-before-passed">Baseline, passed</label><input type="range" id="b-before-passed" name="before-passed" min="0" max="10" value="3"><output for="b-before-passed"></output></p>
+        <p class="slide"><label for="b-after-passed">New run, passed</label><input type="range" id="b-after-passed" name="after-passed" min="0" max="10" value="4"><output for="b-after-passed"></output></p>
+        <p class="slide"><label for="b-before-errored">Baseline, errored</label><input type="range" id="b-before-errored" name="before-errored" min="0" max="10" value="0"><output for="b-before-errored"></output></p>
+        <p class="slide"><label for="b-after-errored">New run, errored</label><input type="range" id="b-after-errored" name="after-errored" min="0" max="10" value="0"><output for="b-after-errored"></output></p>
+      </div></fieldset>
+      <fieldset id="change-c"><legend>Case C</legend><div class="slides">
+        <p class="slide"><label for="c-before-passed">Baseline, passed</label><input type="range" id="c-before-passed" name="before-passed" min="0" max="10" value="5"><output for="c-before-passed"></output></p>
+        <p class="slide"><label for="c-after-passed">New run, passed</label><input type="range" id="c-after-passed" name="after-passed" min="0" max="10" value="5"><output for="c-after-passed"></output></p>
+        <p class="slide"><label for="c-before-errored">Baseline, errored</label><input type="range" id="c-before-errored" name="before-errored" min="0" max="10" value="0"><output for="c-before-errored"></output></p>
+        <p class="slide"><label for="c-after-errored">New run, errored</label><input type="range" id="c-after-errored" name="after-errored" min="0" max="10" value="0"><output for="c-after-errored"></output></p>
+      </div></fieldset>
+      <fieldset id="change-d"><legend>Case D</legend><div class="slides">
+        <p class="slide"><label for="d-before-passed">Baseline, passed</label><input type="range" id="d-before-passed" name="before-passed" min="0" max="10" value="5"><output for="d-before-passed"></output></p>
+        <p class="slide"><label for="d-after-passed">New run, passed</label><input type="range" id="d-after-passed" name="after-passed" min="0" max="10" value="5"><output for="d-after-passed"></output></p>
+        <p class="slide"><label for="d-before-errored">Baseline, errored</label><input type="range" id="d-before-errored" name="before-errored" min="0" max="10" value="0"><output for="d-before-errored"></output></p>
+        <p class="slide"><label for="d-after-errored">New run, errored</label><input type="range" id="d-after-errored" name="after-errored" min="0" max="10" value="0"><output for="d-after-errored"></output></p>
+      </div></fieldset>
+    </div>
+  </div>
+  <footer>Based on
+    <a href="https://github.com/malston/evalkit/blob/main/src/evalkit/trials.py">src/evalkit/trials.py</a>,
+    <a href="https://github.com/malston/evalkit/blob/main/src/evalkit/compare.py">src/evalkit/compare.py</a>,
+    <a href="https://github.com/malston/evalkit/blob/main/src/evalkit/report.py">src/evalkit/report.py</a> and
+    <a href="https://github.com/malston/evalkit/blob/main/docs/guide.md#comparing-runs-with-trials">docs/guide.md</a>. Why
+    chance matters is in
+    <a href="https://github.com/malston/evalkit/blob/main/docs/why-evalkit.md#trials-and-flaky-cases">docs/why-evalkit.md</a>.</footer>
+</section>
+
 </main>
 </div>
 
@@ -295,7 +382,44 @@ const rules = (() => {
     return { average, averageText: percent(average), passed: reasons.length === 0, reasons };
   }
 
-  return { percent, caseVerdict };
+  // How many trials must be lost or gained before a change counts.
+  const smallestMove = (trials, mustAlwaysPass) => (mustAlwaysPass ? 1 : Math.ceil(Math.sqrt(trials)));
+
+  function compareRuns({ trials, cases, mustAlwaysPass }) {
+    const direction = (move, outOf) => (Math.abs(move) < smallestMove(outOf, mustAlwaysPass) ? 0 : Math.sign(move));
+
+    function change(before, after, outOf) {
+      const move = after.passed - before.passed;
+      if (move === 0) return "no change";
+      const counts = direction(move, outOf);
+      if (counts === 0) return "within noise";
+      // With one trial per case, an error counts as a failure.
+      if (trials > 1 && direction(move + after.errored - before.errored, outOf) !== counts) return "errored";
+      return counts < 0 ? "regressed" : "improved";
+    }
+
+    const flaky = (run) => run.passed > 0 && run.passed < trials;
+    const words = cases.map((c) => change(c.before, c.after, trials));
+
+    const add = (run) => ({ passed: sum(cases.map((c) => c[run].passed)), errored: sum(cases.map((c) => c[run].errored)) });
+    const before = add("before"), after = add("after"), outOf = trials * cases.length;
+    let total = change(before, after, outOf);
+    if (total === "no change" || total === "within noise") total = "none";
+    else if (words.includes(after.passed < before.passed ? "regressed" : "improved")) total = "silent";
+
+    const worse = words.includes("regressed") || total === "regressed";
+    const better = words.includes("improved") || total === "improved";
+    const moved = words.some((word) => word !== "no change");
+    return {
+      needed: smallestMove(trials, mustAlwaysPass),
+      cases: cases.map((c, i) => ({ change: words[i], flakyBefore: flaky(c.before), flakyAfter: flaky(c.after) })),
+      total: { change: total, before: before.passed, after: after.passed, outOf,
+               needed: smallestMove(outOf, mustAlwaysPass) },
+      verdict: worse && better ? "Mixed" : worse ? "Worse" : better ? "Better" : moved ? "Within noise" : "No change",
+    };
+  }
+
+  return { percent, caseVerdict, compareRuns };
 })();
 </script>
 
@@ -369,6 +493,98 @@ function showCase() {
        [result.reasons.includes("required") ? "A required scorer did not pass." : "No required scorer failed.",
         tone("required")]]);
 }
+
+// ---- two runs ----
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+// Sets the end of a slider, which also pulls its value back when that is higher.
+const limit = (slider, max) => { slider.max = max; };
+
+// Fills in sliders one by one. `limits` runs after each, since the end of one can depend on the one before.
+function fill(values, limits) {
+  for (const [id, value] of values) {
+    byId(id)[byId(id).type === "checkbox" ? "checked" : "value"] = value;
+    limits();
+  }
+}
+
+const changeRows = ["a", "b", "c", "d"].map((letter) => byId(`change-${letter}`));
+
+function limitChange() {
+  const trials = read(byId("change-trials"));
+  for (const row of changeRows) {
+    for (const run of ["before", "after"]) {
+      limit(row.querySelector(`[name="${run}-passed"]`), trials);
+      limit(row.querySelector(`[name="${run}-errored"]`), trials - inRow(row, `${run}-passed`));
+    }
+  }
+}
+
+const CHANGE_WORDS = {
+  "regressed": ["regressed", "bad"], "improved": ["improved", "good"], "within noise": ["moved within noise", "unsure"],
+  "errored": ["is labelled errored", "unsure"], "no change": ["did not change", null],
+};
+
+function showChange() {
+  limitChange();
+  const trials = read(byId("change-trials"));
+  changeRows.forEach((row, i) => { row.hidden = i >= read(byId("change-count")); });
+  const rows = changeRows.filter((row) => !row.hidden);
+  const run = (row, name) => ({ passed: inRow(row, `${name}-passed`), errored: inRow(row, `${name}-errored`) });
+  const cases = rows.map((row) => ({ before: run(row, "before"), after: run(row, "after") }));
+  const result = rules.compareRuns({ trials, cases, mustAlwaysPass: read(byId("change-always")) });
+
+  for (const output of byId("change-try").querySelectorAll("output")) {
+    const slider = byId(output.htmlFor.value);
+    const alone = ["trials", "case-count"].includes(slider.name);
+    say(output, alone ? slider.value : `${slider.value} of ${trials}`);
+  }
+
+  const { needed, total, verdict } = result;
+  const names = rows.map((row) => row.querySelector("legend").textContent);
+  const tones = { "Better": "good", "Worse": "bad", "Mixed": "bad", "Within noise": "unsure", "No change": null };
+  say(byId("change-answer"), `The report opens with: ${verdict}.`, tones[verdict]);
+
+  const details = result.cases.map((c, i) => {
+    const [words, tone] = CHANGE_WORDS[c.change];
+    const flaky = c.flakyBefore && c.flakyAfter ? " Flaky in both runs." : c.flakyBefore ? " Flaky in the baseline."
+      : c.flakyAfter ? " Flaky in the new run." : "";
+    const why = c.change === "errored" ? " It would not count with the errored trials taken as passes." : "";
+    return [`${names[i]} ${words}: ${cases[i].before.passed} of ${trials}, then ${cases[i].after.passed} of ${trials}.${why}${flaky}`,
+      tone];
+  });
+  const totals = `${total.before} of ${total.outOf}, then ${total.after} of ${total.outOf}`;
+  details.push({
+    regressed: [`The suite check found a drop over all cases: ${totals}.`, "bad"],
+    improved: [`The suite check found a gain over all cases: ${totals}.`, "good"],
+    errored: [`The suite check labels the total errored: ${totals}. It would not count with the errored trials taken as passes.`,
+      "unsure"],
+    silent: [`The suite check stays silent: ${totals}. A case already counts in that direction.`, null],
+    none: [`The suite check found nothing over all cases: ${totals}.`, null],
+  }[total.change]);
+  details.push([`To count, a case has to gain or lose at least ${plural(needed, "trial")}, and the total over all cases at `
+    + `least ${total.needed}.`, null]);
+  list(byId("change-details"), details);
+}
+
+// Per case: passed and errored in the baseline, then in the new run.
+const CHANGE_EXAMPLES = {
+  "one-drop": [[5, 0, 2, 0], [3, 0, 4, 0], [5, 0, 5, 0]],
+  "all-drop": [[5, 0, 3, 0], [5, 0, 3, 0], [5, 0, 3, 0], [5, 0, 3, 0]],
+  "both-ways": [[1, 0, 5, 0], [5, 0, 1, 0]],
+  "errors": [[5, 0, 2, 3], [5, 0, 4, 1]],
+};
+for (const button of document.querySelectorAll("#change-try [data-example]")) {
+  button.addEventListener("click", () => {
+    const cases = CHANGE_EXAMPLES[button.dataset.example];
+    const names = ["before-passed", "before-errored", "after-passed", "after-errored"];
+    fill([["change-trials", 5], ["change-count", cases.length], ["change-always", false],
+      ...cases.flatMap((numbers, i) => numbers.map((n, j) => [`${"abcd"[i]}-${names[j]}`, n]))], limitChange);
+    showChange();
+  });
+}
+byId("change-try").addEventListener("input", showChange);
+showChange();
 
 byId("case-threshold").value = fact("default-case-threshold");
 byId("case-try").addEventListener("input", showCase);

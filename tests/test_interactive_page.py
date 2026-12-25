@@ -5,9 +5,11 @@ of evalkit's rules, as it stands in the page, with Node, and compare each answer
 """
 import json
 import os
+import random
 import re
 import shutil
 import subprocess
+from dataclasses import replace
 from functools import lru_cache
 from html.parser import HTMLParser
 from itertools import groupby, product
@@ -15,7 +17,8 @@ from pathlib import Path
 
 import pytest
 
-from evalkit import Dataset, Example, Runner, Score, load_evals
+from evalkit import (Dataset, ExactMatch, Example, Runner, Score, compare_runs, load_evals,
+                     render_comparison)
 from evalkit.runner import DEFAULT_CASE_THRESHOLD
 
 REPO = Path(__file__).resolve().parent.parent
@@ -229,7 +232,7 @@ def offered(page, name):
 @pytest.fixture(scope="module")
 def asked(page):
     """What each test asks the page: rule name to inputs."""
-    return {"caseVerdict": case_inputs(page), "percent": [n / d for d in range(1, 101) for n in range(d + 1)]}
+    return {"caseVerdict": case_inputs(page), "compareRuns": two_run_inputs(page), "percent": [n / d for d in range(1, 101) for n in range(d + 1)]}
 
 
 @pytest.fixture(scope="module")
@@ -334,3 +337,140 @@ def test_a_case_passes_on_the_page_when_it_passes_in_evalkit(answered):
             pairs.append((case, answer, {"average": both.case_score, "averageText": f"{both.case_score:.1%}",
                                          "passed": both.passed, "reasons": reasons}))
     assert differences(pairs) == []
+
+
+# ---- what changed between two runs? ---
+
+def two_runs(trials, *cases, always=False):
+    """What to ask about cases given as (passed, errored) in the baseline, then in the new run."""
+    return {"trials": trials, "mustAlwaysPass": always, "cases": [
+        {"before": {"passed": bp, "errored": be}, "after": {"passed": ap, "errored": ae}}
+        for (bp, be), (ap, ae) in cases]}
+
+
+def counts(trials):
+    """Every (passed, errored) that one case can have."""
+    return [(p, e) for p in range(trials + 1) for e in range(trials + 1 - p)]
+
+
+FALLS_BY_2 = ((5, 0), (3, 0))
+SPEC_EXAMPLES = [
+    two_runs(5, ((5, 0), (2, 0))),
+    two_runs(5, FALLS_BY_2),
+    two_runs(5, *[FALLS_BY_2] * 4),
+    two_runs(5, *[FALLS_BY_2] * 2, *[((5, 0), (5, 0))] * 2),
+    two_runs(5, ((5, 0), (4, 0)), always=True),
+    two_runs(5, ((5, 0), (2, 2))),
+    two_runs(5, *[((5, 0), (3, 2))] * 4),
+    two_runs(9, ((8, 0), (5, 0))),
+    two_runs(5, ((3, 0), (2, 3)), always=True),
+    two_runs(5, ((2, 3), (5, 0))),
+    two_runs(5, ((5, 0), (3, 1))),
+    two_runs(5, ((5, 0), (2, 2)), *[FALLS_BY_2] * 3),
+    two_runs(5, ((4, 0), (5, 0)), always=True),
+    two_runs(5, ((5, 0), (4, 1)), ((4, 1), (4, 0)), always=True),
+    two_runs(5, ((5, 0), (4, 1)), ((4, 1), (4, 0))),
+    two_runs(5, ((5, 0), (1, 0)), *[FALLS_BY_2] * 3),  # a regressed case keeps the suite check silent
+    two_runs(5, ((5, 0), (1, 0)), ((1, 0), (5, 0))),
+]
+
+
+def two_run_inputs(page):
+    trials, sizes, always = (offered(page, name) for name in ("trials", "case-count", "must-always-pass"))
+    for name in ("before-passed", "before-errored", "after-passed", "after-errored"):
+        assert offered(page, name) == (0, *trials)
+    dice = random.Random(0)
+    mixes = [two_runs(n, *[(dice.choice(counts(n)), dice.choice(counts(n))) for _ in range(size)], always=a)
+             for n in trials for size in sizes for a in always for _ in range(8)]
+    return [
+        *(two_runs(n, ((b, 0), (a, 0)), always=m) for n in trials for m in always
+          for b, a in product(range(n + 1), repeat=2)),
+        *(two_runs(n, change, always=m) for n in range(1, 6) for m in always for change in product(counts(n), repeat=2)),
+        *SPEC_EXAMPLES, *mixes]
+
+
+@lru_cache(maxsize=None)
+def saved_run(trials, cases):
+    """A run in which each case passes and errors as often as its (passed, errored) says."""
+    left = [iter(["right"] * p + [None] * e + ["wrong"] * (trials - p - e)) for p, e in cases]
+
+    async def answer(case):
+        text = next(left[case])
+        if text is None:
+            raise RuntimeError("the task failed")
+        return text
+
+    dataset = Dataset([Example(str(i), i, "right") for i in range(len(cases))])
+    return Runner(answer, [ExactMatch(name="correct")], trials=trials).run(dataset)
+
+
+# A scorer must always pass because of its own pass rate or pass^k, and because of nothing else.
+ALWAYS = [{"correct": 1.0}, {"correct:pass_rate": 1.0}, {"correct:pass^k": 1.0}]
+NOT_ALWAYS = [{}, {"correct": 0.99}, {"correct:pass@k": 1.0}, {"correct:mean": 1.0}, {"case": 1.0, "case:pass^k": 1.0}]
+
+
+@lru_cache(maxsize=None)
+def evalkit_comparison(trials, before, after, thresholds):
+    baseline, new = saved_run(trials, before), saved_run(trials, after)
+    return compare_runs(baseline, replace(new, config={**new.config, "thresholds": dict(thresholds)}))
+
+
+def evalkit_words(comparison):
+    """evalkit's word for each case, and for the total over all cases (None when it says nothing about it)."""
+    words = dict.fromkeys((r.example.id for r in comparison.candidate.results), "no change")
+    words[None] = None
+    for c in comparison.within_noise:
+        words[c.case] = "errored" if c.errored else "within noise"
+    for c in comparison.regressions:
+        words[c.id] = "regressed"
+    for c in comparison.improvements:
+        words[c.id] = "improved"
+    for c in comparison.suite:
+        words[None] = "regressed" if c.direction < 0 else "improved"
+    total = words.pop(None)
+    return list(words.values()), total
+
+
+@lru_cache(maxsize=None)
+def smallest_drop_that_counts(trials, always):
+    """Found by asking evalkit about one case that loses 1 of its trials, then 2, and so on."""
+    return next(lost for lost in range(1, trials + 1) if evalkit_words(evalkit_comparison(
+        trials, ((trials, 0),), ((trials - lost, 0),), tuple(ALWAYS[0].items()) if always else ()))[0] == ["regressed"])
+
+
+def evalkit_answer(asked, thresholds):
+    trials, always = asked["trials"], asked["mustAlwaysPass"]
+    before, after = (tuple((c[run]["passed"], c[run]["errored"]) for c in asked["cases"]) for run in ("before", "after"))
+    comparison = evalkit_comparison(trials, before, after, tuple(thresholds.items()))
+    words, total = evalkit_words(comparison)
+    out_of = trials * len(before)
+    sums = [tuple(map(sum, zip(*run))) for run in (before, after)]
+    if total is None:
+        # evalkit says nothing about the total: it moved too little, or a case already says it. One case with as
+        # many trials follows the same rule, so ask evalkit about that. With one trial per case, errors are failures.
+        alone, _ = evalkit_words(evalkit_comparison(
+            out_of, *[((p, e if trials > 1 else 0),) for p, e in sums], tuple(thresholds.items())))
+        total = "silent" if alone[0] in ("regressed", "improved", "errored") else "none"
+    flaky = [[0 < passed < n for passed, n in run.passes_by_case("correct").values()]
+             for run in (comparison.baseline, comparison.candidate)]
+    return {
+        "needed": smallest_drop_that_counts(trials, always),
+        "cases": [{"change": word, "flakyBefore": b, "flakyAfter": a} for word, b, a in zip(words, *flaky)],
+        "total": {"change": total, "before": sums[0][0], "after": sums[1][0], "outOf": out_of,
+                  "needed": smallest_drop_that_counts(out_of, always)},
+        "verdict": re.search(r"^\*\*([^*]+)\.\*\*", render_comparison(comparison), flags=re.M).group(1),
+    }
+
+
+def test_two_runs_compare_on_the_page_as_in_evalkit(answered):
+    pairs = []
+    for i, (asked, answer) in enumerate(answered["compareRuns"]):
+        choices = ALWAYS if asked["mustAlwaysPass"] else NOT_ALWAYS
+        pairs.append((asked, answer, evalkit_answer(asked, choices[i % len(choices)])))
+    assert differences(pairs) == []
+    # The cases above reach everything that evalkit can say.
+    said = [evalkit for _, _, evalkit in pairs]
+    assert {e["verdict"] for e in said} == {"Better", "Worse", "Mixed", "Within noise", "No change"}
+    assert {c["change"] for e in said for c in e["cases"]} == {
+        "regressed", "improved", "within noise", "errored", "no change"}
+    assert {e["total"]["change"] for e in said} == {"regressed", "improved", "errored", "silent", "none"}
