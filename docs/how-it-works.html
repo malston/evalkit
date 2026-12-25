@@ -122,6 +122,8 @@ html:not(.js) .controls { display: none; }
 .js .panes > li.now { visibility: visible; }
 .js .panes h3 { display: none; }
 .controls .answer { margin: 0; }
+.map button { display: block; width: 100%; margin-top: 0.5rem; padding: 0.25rem 0.5rem; text-align: left; font: 0.875rem var(--mono); }
+button[aria-current="true"] { background: var(--accent); color: var(--on-accent); }
 [aria-disabled="true"] { color: var(--quiet); border-style: dashed; cursor: default; }
 .checks li { padding: 0.25rem 0; }
 
@@ -143,6 +145,15 @@ html:not(.js) .controls { display: none; }
   th, td { padding-right: 0.5rem; }
   .path { grid-template-columns: minmax(0, 1fr); }
   .path li + li::before { left: 1rem; top: -0.875rem; content: "\2193" / ""; }
+  .map { gap: 0.25rem; }
+  .map li { border: 0; padding: 0; }
+  .map li + li::before { content: none; }
+  .map h3 { margin: 0; }
+  .panes .ideas { display: block; }
+  .panes .ideas :is(dt, dd) { display: inline; }
+  .panes .ideas dt::after { content: ":\A0"; }
+  .panes .ideas dd::after { content: "\A"; white-space: pre; }
+  .map button { display: inline-block; width: auto; min-height: 2rem; margin: 0.25rem 0.25rem 0 0; }
 }
 </style>
 </head>
@@ -167,6 +178,10 @@ html:not(.js) .controls { display: none; }
       <li><a href="#case">Does the case pass?</a></li>
       <li><a href="#change">What changed between two runs?</a></li>
       <li><a href="#exit">Which exit code?</a></li>
+    </ul>
+    <p>Look inside</p>
+    <ul>
+      <li><a href="#parts">The parts of evalkit</a></li>
     </ul>
   </nav>
 </header>
@@ -501,6 +516,120 @@ html:not(.js) .controls { display: none; }
     every option.</footer>
 </section>
 
+<section id="parts" aria-labelledby="parts-title">
+  <h2 id="parts-title">The parts of evalkit</h2>
+  <p>evalkit is a folder of small Python files, and each has one job. They are shown here roughly in the order in which
+    a run needs them. Choose a file to see what it does.</p>
+  <div class="tryit pages" role="group" aria-label="The parts of evalkit">
+    <div class="controls">
+      <ol class="path map">
+        <li><h3>Start</h3><button type="button" data-go="part-cli">cli.py</button><button type="button" data-go="part-main">__main__.py</button></li>
+        <li><h3>Read the eval</h3><button type="button" data-go="part-spec">spec.py</button><button type="button" data-go="part-loaders">loaders.py</button><button type="button" data-go="part-dataset">dataset.py</button><button type="button" data-go="part-init">__init__.py</button></li>
+        <li><h3>Run and grade</h3><button type="button" data-go="part-runner">runner.py</button><button type="button" data-go="part-scorers">scorers.py</button><button type="button" data-go="part-judge">judge.py</button></li>
+        <li><h3>Compare and report</h3><button type="button" data-go="part-compare">compare.py</button><button type="button" data-go="part-trials">trials.py</button><button type="button" data-go="part-report">report.py</button></li>
+      </ol>
+      <p class="answer" role="status"></p>
+    </div>
+    <div><ul class="panes">
+      <li id="part-cli" data-module="cli.py"><h3>cli.py runs your command</h3>
+        <p>It holds the four commands that you can type. For <code>evalkit run</code> it calls the other parts in order,
+          picks the baseline, and sets the exit code.</p>
+        <dl class="ideas"><dt>Reads</dt><dd>What you type after <code>evalkit</code>, and the <code>run.json</code> of
+          earlier runs, to find the baseline.</dd>
+          <dt>Writes</dt><dd>The lines in your terminal, and the file <code>report.md</code>.</dd>
+          <dt>Read more</dt><dd><a href="https://github.com/malston/evalkit/blob/main/src/evalkit/cli.py">the code</a> and
+            <a href="https://github.com/malston/evalkit/blob/main/docs/guide.md#running-an-eval-with-one-command">running an
+            eval</a></dd></dl></li>
+      <li id="part-main" data-module="__main__.py"><h3>__main__.py starts evalkit from Python</h3>
+        <p>It lets you type <code>python -m evalkit</code> in place of <code>evalkit</code>. Both do the same.</p>
+        <dl class="ideas"><dt>Reads</dt><dd>Nothing itself. It hands over to <code>cli.py</code>.</dd>
+          <dt>Writes</dt><dd>Nothing itself.</dd>
+          <dt>Read more</dt><dd><a href="https://github.com/malston/evalkit/blob/main/src/evalkit/__main__.py">the
+            code</a></dd></dl></li>
+      <li id="part-spec" data-module="spec.py"><h3>spec.py finds the evals in your file</h3>
+        <p>It loads your Python file and collects the evals in it. After a run it checks each scorer against the minimum
+          that you set.</p>
+        <dl class="ideas"><dt>Reads</dt><dd>Your eval file, and the totals of a run.</dd>
+          <dt>Writes</dt><dd>No file. It hands on the evals, and the minimums that a run missed.</dd>
+          <dt>Read more</dt><dd><a href="https://github.com/malston/evalkit/blob/main/src/evalkit/spec.py">the code</a> and
+            <a href="https://github.com/malston/evalkit/blob/main/docs/guide.md#declare-an-eval">declaring an
+            eval</a></dd></dl></li>
+      <li id="part-loaders" data-module="loaders.py"><h3>loaders.py reads the files with the cases</h3>
+        <p>It turns a data file into cases. A bad row stops it with the name of the file and the place in it.</p>
+        <dl class="ideas"><dt>Reads</dt><dd>JSON, JSONL and CSV files.</dd>
+          <dt>Writes</dt><dd>The cases, for <code>dataset.py</code>. If your own code asks for it, also a JSONL file.</dd>
+          <dt>Read more</dt><dd><a href="https://github.com/malston/evalkit/blob/main/src/evalkit/loaders.py">the code</a>
+            and <a href="https://github.com/malston/evalkit/blob/main/docs/guide.md#the-parts">the parts</a></dd></dl></li>
+      <li id="part-dataset" data-module="dataset.py"><h3>dataset.py holds the cases</h3>
+        <p>It keeps the cases in order and picks some of them, for example by tag. It never opens a file.</p>
+        <dl class="ideas"><dt>Reads</dt><dd>The cases from <code>loaders.py</code>, or from your own code.</dd>
+          <dt>Writes</dt><dd>No file. It hands on the chosen cases, and a fingerprint: a code that changes when a case
+            changes.</dd>
+          <dt>Read more</dt><dd><a href="https://github.com/malston/evalkit/blob/main/src/evalkit/dataset.py">the code</a>
+            and <a href="https://github.com/malston/evalkit/blob/main/docs/guide.md#running-subsets-with-tags">choosing
+            cases with tags</a></dd></dl></li>
+      <li id="part-init" data-module="__init__.py"><h3>__init__.py lists what your code can import</h3>
+        <p>It gathers the names that an eval file needs, such as <code>Eval</code> and <code>ExactMatch</code>, so that you
+          can import them from <code>evalkit</code>.</p>
+        <dl class="ideas"><dt>Reads</dt><dd>The names from the other parts.</dd>
+          <dt>Writes</dt><dd>No file.</dd>
+          <dt>Read more</dt><dd><a href="https://github.com/malston/evalkit/blob/main/src/evalkit/__init__.py">the code</a>
+            and <a href="https://github.com/malston/evalkit/blob/main/docs/guide.md#a-first-run-in-python">a first run in
+            Python</a></dd></dl></li>
+      <li id="part-runner" data-module="runner.py"><h3>runner.py runs the task and the scorers</h3>
+        <p>It gives each case to the task and each answer to every scorer, and decides whether the case passes. It writes
+          down errors and goes on.</p>
+        <dl class="ideas"><dt>Reads</dt><dd>The cases, the task and the scorers. For a comparison, also the files of a saved
+          run.</dd>
+          <dt>Writes</dt><dd>The files <code>run.json</code> and <code>results.jsonl</code>.</dd>
+          <dt>Read more</dt><dd><a href="https://github.com/malston/evalkit/blob/main/src/evalkit/runner.py">the code</a>,
+            <a href="https://github.com/malston/evalkit/blob/main/docs/guide.md#when-a-case-passes">when a case passes</a>
+            and <a href="https://github.com/malston/evalkit/blob/main/docs/guide.md#when-things-go-wrong">when things go
+            wrong</a></dd></dl></li>
+      <li id="part-scorers" data-module="scorers.py"><h3>scorers.py grades an answer</h3>
+        <p>It has ready-made scorers, such as an exact match, and a way to make one from your own function.</p>
+        <dl class="ideas"><dt>Reads</dt><dd>One case and the answer to it.</dd>
+          <dt>Writes</dt><dd>No file. It hands on a score from 0 to 1, whether the answer passed, and a reason.</dd>
+          <dt>Read more</dt><dd><a href="https://github.com/malston/evalkit/blob/main/src/evalkit/scorers.py">the code</a>
+            and <a href="https://github.com/malston/evalkit/blob/main/docs/guide.md#the-parts">the parts</a></dd></dl></li>
+      <li id="part-judge" data-module="judge.py"><h3>judge.py asks an AI model to grade</h3>
+        <p>It is a scorer for answers that have no single right form. A model grades them by a description that you write,
+          and gives its reasons. No other part of evalkit uses the network.</p>
+        <dl class="ideas"><dt>Reads</dt><dd>One case and the answer to it. It sends both to the model.</dd>
+          <dt>Writes</dt><dd>No file. It hands on one score for each quality that you asked about.</dd>
+          <dt>Read more</dt><dd><a href="https://github.com/malston/evalkit/blob/main/src/evalkit/judge.py">the code</a> and
+            <a href="https://github.com/malston/evalkit/blob/main/docs/guide.md#llm-as-judge-continuous-multi-dimensional-scores">the judge</a></dd></dl></li>
+      <li id="part-compare" data-module="compare.py"><h3>compare.py finds what changed</h3>
+        <p>It matches the cases of two runs by their id, and lists which regressed, improved or moved within noise.</p>
+        <dl class="ideas"><dt>Reads</dt><dd>Two runs, and the minimums that were set for the newer one.</dd>
+          <dt>Writes</dt><dd>No file. It hands on the lists.</dd>
+          <dt>Read more</dt><dd><a href="https://github.com/malston/evalkit/blob/main/src/evalkit/compare.py">the code</a>
+            and <a href="https://github.com/malston/evalkit/blob/main/docs/guide.md#comparing-runs-with-trials">comparing
+            runs</a></dd></dl></li>
+      <li id="part-trials" data-module="trials.py"><h3>trials.py tells a change from chance</h3>
+        <p>It holds the arithmetic for cases that run several times: how far a count must move before it matters, and how
+          often a case passes every time.</p>
+        <dl class="ideas"><dt>Reads</dt><dd>Numbers of trials and passes.</dd>
+          <dt>Writes</dt><dd>No file. It hands on the result of the sum.</dd>
+          <dt>Read more</dt><dd><a href="https://github.com/malston/evalkit/blob/main/src/evalkit/trials.py">the code</a>
+            and <a href="https://github.com/malston/evalkit/blob/main/docs/why-evalkit.md#trials-and-flaky-cases">trials and
+            flaky cases</a></dd></dl></li>
+      <li id="part-report" data-module="report.py"><h3>report.py writes the text of the report</h3>
+        <p>It puts the verdict first, then the numbers, then the cases to look at.</p>
+        <dl class="ideas"><dt>Reads</dt><dd>One run, or a comparison of two.</dd>
+          <dt>Writes</dt><dd>The text of the report. <code>cli.py</code> saves or prints it.</dd>
+          <dt>Read more</dt><dd><a href="https://github.com/malston/evalkit/blob/main/src/evalkit/report.py">the code</a>
+            and <a href="https://github.com/malston/evalkit/blob/main/docs/guide.md#the-report">the
+            report</a></dd></dl></li>
+    </ul></div>
+  </div>
+  <footer>Based on the files themselves, in
+    <a href="https://github.com/malston/evalkit/blob/main/src/evalkit/__init__.py">src/evalkit</a>, and on
+    <a href="https://github.com/malston/evalkit/blob/main/SPEC.md#what-is-built">SPEC.md</a>, which says exactly what each
+      part
+    does.</footer>
+</section>
+
 </main>
 </div>
 
@@ -650,9 +779,11 @@ for (const box of document.querySelectorAll(".pages")) {
   function show(index) {
     now = index;
     panes.forEach((pane, i) => pane.classList.toggle("now", i === now));
-    say(box.querySelector("[role=status]"), `Step ${now + 1} of ${panes.length}: ${panes[now].querySelector("h3").textContent}`);
-    button("back").setAttribute("aria-disabled", now === 0);
-    button("next").setAttribute("aria-disabled", now === last);
+    const title = panes[now].querySelector("h3").textContent;
+    say(box.querySelector("[role=status]"), button("next") ? `Step ${now + 1} of ${panes.length}: ${title}` : title);
+    button("back")?.setAttribute("aria-disabled", now === 0);
+    button("next")?.setAttribute("aria-disabled", now === last);
+    for (const pane of panes) button(pane.id)?.setAttribute("aria-current", pane === panes[now]);
   }
   function pause() {
     clearTimeout(timer);
@@ -673,6 +804,7 @@ for (const box of document.querySelectorAll(".pages")) {
     pause();
     if (go === "back") show(Math.max(now - 1, 0));
     if (go === "next") show(Math.min(now + 1, last));
+    if (byId(go)) show(panes.indexOf(byId(go)));
     if (go === "play" && !playing) {
       show(now === last ? 0 : now + 1);
       play();

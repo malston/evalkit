@@ -251,6 +251,17 @@ def test_each_fact_is_there_once_and_is_what_evalkit_says(page, walk, monkeypatc
     }.items())
 
 
+def test_the_map_has_a_button_and_an_entry_for_each_module(page):
+    modules = sorted(p.name for p in (REPO / "src" / "evalkit").glob("*.py"))
+    entries = {e.attrs["data-module"]: e for e in page.all("li") if "data-module" in e.attrs}
+    assert sorted(entries) == modules
+    buttons = [(e.text, e.attrs["data-go"]) for e in page.all("button") if e.attrs.get("data-go", "").startswith("part-")]
+    assert sorted(buttons) == [(module, entries[module].attrs["id"]) for module in modules]
+    for module, entry in entries.items():
+        links = {e.attrs["href"] for e in page.all("a") if entry in e.parents}
+        assert f"{REPO_URL}src/evalkit/{module}" in links, module
+
+
 # ---- its rules are evalkit's ---------------------------------------------
 
 ASK_RULES = """
