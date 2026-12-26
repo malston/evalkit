@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from .compare import CaseChange, Comparison, CountChange
+from .compare import CaseChange, Comparison, CountChange, FactChange
 from .runner import DEFAULT_MAX_ERROR_RATE, ExampleResult, RunResult
 
 __all__ = ["render_run", "render_comparison", "describe_selection"]
@@ -19,8 +19,8 @@ MAX_CASES = 25
 CELL = 80
 
 
-def _cell(value: Any, width: int = CELL) -> str:
-    """One table cell: compact, single-line, pipe-safe, truncated."""
+def _cell(value: Any, width: int | None = CELL) -> str:
+    """One table cell: compact, single-line, pipe-safe, truncated unless ``width`` is None."""
     if value is None:
         text = ""
     elif isinstance(value, str):
@@ -28,7 +28,7 @@ def _cell(value: Any, width: int = CELL) -> str:
         text = value.replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
     else:
         text = json.dumps(value, ensure_ascii=False, default=str)
-    if len(text) > width:
+    if width is not None and len(text) > width:
         text = text[: width - 1] + "…"
     return "`" + text.replace("|", "\\|").replace("`", "'") + "`" if text else ""
 
@@ -159,13 +159,22 @@ def _problems(problems: list[str] | None) -> list[str]:
 
 def render_run(result: RunResult, *, title: str | None = None,
                threshold_problems: list[str] | None = None,
-               max_error_rate: float = DEFAULT_MAX_ERROR_RATE) -> str:
+               max_error_rate: float = DEFAULT_MAX_ERROR_RATE, passed_over: str = "") -> str:
+    """The report on one run. ``passed_over`` says which earlier runs could not be its baseline."""
     name = title or result.config.get("eval") or result.config.get("task") or result.dataset_name
-    lines = [f"# Eval report: {name}", "", *_problems(threshold_problems),
-             *_error_banner(result, max_error_rate)]
+    lines = [f"# Eval report: {name}", "", *_results(result, threshold_problems, max_error_rate, passed_over)]
+    return "\n".join(lines) + "\n"
+
+
+def _results(result: RunResult, threshold_problems: list[str] | None, max_error_rate: float,
+             passed_over: str) -> list[str]:
+    """Everything that a report says about one run on its own."""
+    lines = [*_problems(threshold_problems), *_error_banner(result, max_error_rate)]
     warnings = _scorer_warnings(result)
     if warnings:
         lines += [*(f"> ⚠ {w}" for w in warnings), ""]
+    if passed_over:
+        lines += [passed_over, ""]
     lines += [*_header(result), "", "## Scores", ""]
     if result.trials > 1:
         lines += [*_trial_scores(result), *_case_table(result)]
@@ -182,7 +191,7 @@ def render_run(result: RunResult, *, title: str | None = None,
             repeated = result.trials > 1
             count = f"{len(failed)} trials" if repeated else f"{len(failed)}"
             lines += ["", f"## Failing `{scorer}` ({count})", "", *_failure_rows(failed, scorer, repeated)]
-    return "\n".join(lines) + "\n"
+    return lines
 
 
 _RATES_MEANING = ("pass@k is the share of cases that passed at least one trial, "
@@ -385,6 +394,14 @@ def _why_failed(trials: list[ExampleResult], scorer_names: list[str]) -> str:
     return ", ".join(name for name in (*scorer_names, task_error, low_average) if name in found)
 
 
+def _fact_table(facts: list[FactChange]) -> list[str]:
+    """One row per run fact, with both values in full: two hashes can differ in the last character only."""
+    def value(text: str | None) -> str:
+        return "not saved" if text is None else _cell(text, None) or "empty"
+    return ["| fact | baseline | candidate |", "|---|---|---|",
+            *(f"| {_cell(f.name, None)} | {value(f.baseline)} | {value(f.candidate)} |" for f in facts)]
+
+
 def _moved_intro(moved: str, before: str, after: str) -> str:
     return (f"A scorer {moved} more trials than chance would explain, or any trial if it must always pass. The "
             f"outputs are from the first baseline trial that {before} and the first candidate trial that {after}.")
@@ -396,18 +413,28 @@ def _passed(r: RunResult) -> str:
 
 def render_comparison(cmp: Comparison, *, title: str | None = None,
                       threshold_problems: list[str] | None = None,
-                      max_error_rate: float = DEFAULT_MAX_ERROR_RATE) -> str:
+                      max_error_rate: float = DEFAULT_MAX_ERROR_RATE, passed_over: str = "") -> str:
+    """The report on two runs. ``passed_over`` says which newer runs could not be the baseline."""
     b, c = cmp.baseline, cmp.candidate
     unit = "trial" if cmp.repeated else "case"
     b_name = b.config.get("eval") or b.config.get("task") or b.run_id
     c_name = c.config.get("eval") or c.config.get("task") or c.run_id
-    lines = [f"# Eval comparison: {title or c_name}", "", _verdict(cmp, bool(threshold_problems)), "",
+    heading = f"# Eval comparison: {title or c_name}"
+    if not cmp.comparable:
+        lines = [heading, "", "**Not comparable.** These run facts must be equal in both runs, and they are not:", "",
+                 *_fact_table(cmp.unmatched_facts), "",
+                 f"So there is no verdict against the baseline, `{b.run_id}`. The rest is about the candidate alone.",
+                 "", *_results(c, threshold_problems, max_error_rate, passed_over)]
+        return "\n".join(lines) + "\n"
+    lines = [heading, "", _verdict(cmp, bool(threshold_problems)), "",
              *_problems(threshold_problems), *_error_banner(c, max_error_rate)]
     warnings = cmp.warnings() + _scorer_warnings(c)
     for w in warnings:
         lines.append(f"> ⚠ {w}")
     if warnings:
         lines.append("")
+    if passed_over:
+        lines += [passed_over, ""]
     lines += [
         "| | baseline | candidate |", "|---|---|---|",
         f"| eval | {b_name} | {c_name} |",
@@ -419,6 +446,7 @@ def render_comparison(cmp: Comparison, *, title: str | None = None,
         f"| {unit}s with errors | {len(b.errored_cases)} ({b.error_rate:.1%}) | "
         f"{len(c.errored_cases)} ({c.error_rate:.1%}) |",
         f"| duration | {b.duration_s:.1f}s | {c.duration_s:.1f}s |",
+        *(["", "## What changed since the baseline", "", *_fact_table(cmp.changed_facts)] if cmp.changed_facts else []),
         "", "## Scores", "",
         *_comparison_scores(cmp),
     ]

@@ -247,8 +247,16 @@ button[aria-current="true"] { background: var(--accent); color: var(--on-accent)
         the command stops here. No task has run yet, so the mistake costs nothing.</p></details></li>
     <li><details name="step"><summary>Load the cases</summary>
       <p>It reads the cases from a JSON, JSONL or CSV file. You can ask for some of them only, such as the first 50 or those
-        with a certain tag. When the file holds several evals, this happens for all of them before the first task
-        runs.</p></details></li>
+        with a certain tag. When the file holds several evals, this step and the next one happen for all of them before the
+        first task runs.</p></details></li>
+    <li><details name="step"><summary>Pick the run to compare with</summary>
+      <p>evalkit looks for the newest earlier run of the same eval that used the same selection of cases, tried each case the
+        same number of times, and did not have too many errors. That run is the <strong>baseline</strong>. The very first run
+        has none.</p>
+      <p>Your eval can also record <strong>facts</strong> about a run, such as the model of its judge, and say which of them
+        must match. Then evalkit passes over each run in which one of those differs, and says how many there were.</p>
+      <p>You can choose a run yourself. If it is not there, or the results can't be saved where you want them, the command
+        stops here, before a task has cost anything.</p></details></li>
     <li><details name="step"><summary>Run the task on each case</summary>
       <p>Several cases run at the same time. If the task fails on a case, or takes longer than you allow, evalkit writes down
         the error, gives that case a 0 from every scorer, and goes on with the others.</p></details></li>
@@ -259,13 +267,13 @@ button[aria-current="true"] { background: var(--accent); color: var(--on-accent)
       <p>When the last case is done, evalkit asks two questions. Did too many cases end in an error? Did each scorer reach the
         minimum that you set for it, if you set one?</p></details></li>
     <li><details name="step"><summary>Save the results</summary>
-      <p>A new folder gets <code>run.json</code>, with the settings and the totals, and <code>results.jsonl</code>, with every
+      <p>A new folder gets <code>run.json</code>, with the settings, the facts and the totals, and <code>results.jsonl</code>, with every
         answer and its grades. This happens once, after the whole run. If you stop a run before that, nothing of
         it is saved.</p></details></li>
-    <li><details name="step"><summary>Compare with an earlier run</summary>
-      <p>evalkit looks for the newest earlier run of the same eval that used the same selection of cases, tried each case the
-        same number of times, and did not have too many errors. That run is the <strong>baseline</strong>. evalkit then
-        lists which cases got worse and which got better. The very first run has no baseline, so it skips this step.</p></details></li>
+    <li><details name="step"><summary>Compare with the baseline</summary>
+      <p>evalkit lists which cases got worse since the baseline and which got better. A run without a baseline skips this
+        step. If you chose the baseline yourself and a fact that must match differs, there is <a href="#change">nothing to
+        compare</a>, and the report says so.</p></details></li>
     <li><details name="step"><summary>Write the report and finish</summary>
       <p>The folder also gets <code>report.md</code>, the report for you to read. The command ends with an exit code: a number
         that tells a script whether all checks passed.</p></details></li>
@@ -410,6 +418,11 @@ button[aria-current="true"] { background: var(--accent); color: var(--on-accent)
       the lowest share of cases that pass every trial, to 1.0. Then one lost trial is a regression. evalkit looks at what
       you set for the newer run.</li>
   </ul>
+  <p>All of this needs two runs that were graded in the same way. With another judge, the numbers can move while the system
+    stays as it was. So an eval can record facts about a run, such as the model of its judge, and say which of them must
+    match. When one of those differs, or a run did not save it, the two runs are <strong>not comparable</strong>. The report
+    then shows both values, gives no verdict, and goes on with the new run alone. evalkit never picks such a baseline
+    itself, so you see this only when you choose the two runs.</p>
   <div class="tryit" id="change-try">
     <div role="group" aria-label="The two runs">
       <p class="madeup">Made-up numbers: no run gave them. They are the trials that one scorer passed. An errored trial here
@@ -425,7 +438,9 @@ button[aria-current="true"] { background: var(--accent); color: var(--on-accent)
         <p class="slide"><label for="change-count">Number of cases</label><input type="range" id="change-count" name="case-count" min="1" max="4" value="3"><span></span></p>
       </div>
       <p class="row"><label><input type="checkbox" name="must-always-pass" id="change-always"> This scorer must always
-        pass</label></p>
+        pass</label>
+        <label><input type="checkbox" name="judge-differs" id="change-judge"> The new run had another judge, and the judge must
+          match</label></p>
     </div>
     <p class="answer" id="change-answer" role="status"></p>
     <div><ul class="checks" id="change-details"></ul></div>
@@ -460,8 +475,9 @@ button[aria-current="true"] { background: var(--accent); color: var(--on-accent)
     <a href="https://github.com/malston/evalkit/blob/main/src/evalkit/trials.py">src/evalkit/trials.py</a>,
     <a href="https://github.com/malston/evalkit/blob/main/src/evalkit/compare.py">src/evalkit/compare.py</a>,
     <a href="https://github.com/malston/evalkit/blob/main/src/evalkit/report.py">src/evalkit/report.py</a> and
-    <a href="https://github.com/malston/evalkit/blob/main/docs/guide.md#comparing-runs-with-trials">docs/guide.md</a>. Why
-    chance matters is in
+    <a href="https://github.com/malston/evalkit/blob/main/docs/guide.md#comparing-runs-with-trials">docs/guide.md</a>, which
+    also shows how to <a href="https://github.com/malston/evalkit/blob/main/docs/guide.md#run-facts">record facts</a>. Why chance
+    matters is in
     <a href="https://github.com/malston/evalkit/blob/main/docs/why-evalkit.md#trials-and-flaky-cases">docs/why-evalkit.md</a>.</footer>
 </section>
 
@@ -474,8 +490,8 @@ button[aria-current="true"] { background: var(--accent); color: var(--on-accent)
     <tbody>
       <tr><td data-fact="exit-ok">0</td><td>Every check passed.</td></tr>
       <tr><td data-fact="exit-fail">1</td><td>At least one check failed. The report and the terminal name each one.</td></tr>
-      <tr><td data-fact="exit-usage">2</td><td>Something is set up wrong, such as a misspelled name in the eval file. It says
-        nothing about the quality of the answers.</td></tr>
+      <tr><td data-fact="exit-usage">2</td><td>Something is set up wrong, such as a misspelled name in the eval file, or a
+        check for regressions against a run that is not comparable. It says nothing about the quality of the answers.</td></tr>
     </tbody>
   </table>
   <p>These are the checks:</p>
@@ -488,12 +504,15 @@ button[aria-current="true"] { background: var(--accent); color: var(--on-accent)
       trials. The run fails below either. Without a minimum, wrong answers fail the run only as a
       regression, which is the next check.</li>
     <li><strong>Regressions.</strong> A case that regressed, or a drop that the suite check found, fails the run only when
-      you add <code>--fail-on-regression</code> to the command.</li>
+      you add <code>--fail-on-regression</code> to the command. When the baseline that you chose is <a href="#change">not
+      comparable</a>, evalkit can't check this. With <code>--fail-on-regression</code> it then stops with exit code 2 before
+      the first task. Without it, evalkit does not compare the runs, and the other checks decide.</li>
   </ul>
   <div class="tryit" id="exit-try">
     <div role="group" aria-label="One run with one scorer">
       <p class="madeup">Made-up numbers: no run gave them. The page hands out the errors first and then the wrong answers, one to
-        each case in turn. An error here is a task that failed. An error in a scorer counts for the limit too.</p>
+        each case in turn. An error here is a task that failed. An error in a scorer counts for the limit too. The eval says
+        that the judge must match.</p>
       <p class="examples">
         <button type="button" data-example="one-in-20">1 error in 20 cases</button>
         <button type="button" data-example="one-in-19">1 error in 19 cases</button>
@@ -509,8 +528,7 @@ button[aria-current="true"] { background: var(--accent); color: var(--on-accent)
       <p class="row"><label>Error limit <select name="error-limit" id="exit-limit"><option value="0">0%</option><option value="0.05">5%</option><option value="0.1">10%</option><option value="0.25">25%</option><option value="0.5">50%</option><option value="1">100%</option></select></label>
         <label>Lowest pass rate <select name="pass-rate" id="exit-rate"><option value="null">none</option><option value="0.5">50%</option><option value="0.75">75%</option><option value="0.8">80%</option><option value="0.9" selected>90%</option><option value="0.95">95%</option><option value="1">100%</option></select></label>
         <label>Lowest pass^k <select name="pass-hat-k" id="exit-hat-k"><option value="null">none</option><option value="0.5">50%</option><option value="0.75">75%</option><option value="0.8">80%</option><option value="0.9">90%</option><option value="0.95">95%</option><option value="1">100%</option></select></label></p>
-      <p class="row"><label><input type="checkbox" name="baseline" id="exit-baseline"> Compare with an earlier run in which every
-          trial passed</label>
+      <p class="row"><label>Compare with <select name="baseline" id="exit-baseline"><option value="null">no earlier run</option><option value='"comparable"'>a run that passed every trial</option><option value='"not comparable"'>one that had another judge</option></select></label>
         <label><input type="checkbox" name="fail-on-regression" id="exit-flag"> Use <code>--fail-on-regression</code></label>
         <label><input type="checkbox" name="setup-mistake" id="exit-mistake"> The eval file sets a minimum for a scorer that does
           not exist</label></p>
@@ -542,8 +560,8 @@ button[aria-current="true"] { background: var(--accent); color: var(--on-accent)
     </div>
     <div><ul class="panes">
       <li id="part-cli" data-module="cli.py"><h3>cli.py runs your command</h3>
-        <p>It holds the four commands that you can type. For <code>evalkit run</code> it calls the other parts in order,
-          picks the baseline, and sets the exit code.</p>
+        <p>It holds the four commands that you can type. For <code>evalkit run</code> it picks the baseline before the first
+          task, calls the other parts in order, and sets the exit code.</p>
         <dl class="ideas"><dt>Reads</dt><dd>What you type after <code>evalkit</code>, and the <code>run.json</code> of
           earlier runs, to find the baseline.</dd>
           <dt>Writes</dt><dd>The lines in your terminal, and the file <code>report.md</code>.</dd>
@@ -557,10 +575,10 @@ button[aria-current="true"] { background: var(--accent); color: var(--on-accent)
           <dt>Read more</dt><dd><a href="https://github.com/malston/evalkit/blob/main/src/evalkit/__main__.py">the
             code</a></dd></dl></li>
       <li id="part-spec" data-module="spec.py"><h3>spec.py finds the evals in your file</h3>
-        <p>It loads your Python file and collects the evals in it. After a run it checks each scorer against the minimum
-          that you set.</p>
+        <p>It loads your Python file and collects the evals in it, with the facts that each one records about a run. After a
+          run it checks each scorer against the minimum that you set.</p>
         <dl class="ideas"><dt>Reads</dt><dd>Your eval file, and the totals of a run.</dd>
-          <dt>Writes</dt><dd>No file. It hands on the evals, and the minimums that a run missed.</dd>
+          <dt>Writes</dt><dd>No file. It hands on the evals, their facts, and the minimums that a run missed.</dd>
           <dt>Read more</dt><dd><a href="https://github.com/malston/evalkit/blob/main/src/evalkit/spec.py">the code</a> and
             <a href="https://github.com/malston/evalkit/blob/main/docs/guide.md#declare-an-eval">declaring an
             eval</a></dd></dl></li>
@@ -610,8 +628,10 @@ button[aria-current="true"] { background: var(--accent); color: var(--on-accent)
           <dt>Read more</dt><dd><a href="https://github.com/malston/evalkit/blob/main/src/evalkit/judge.py">the code</a> and
             <a href="https://github.com/malston/evalkit/blob/main/docs/guide.md#llm-as-judge-continuous-multi-dimensional-scores">the judge</a></dd></dl></li>
       <li id="part-compare" data-module="compare.py"><h3>compare.py finds what changed</h3>
-        <p>It matches the cases of two runs by their id, and lists which regressed, improved or moved within noise.</p>
-        <dl class="ideas"><dt>Reads</dt><dd>Two runs, and the minimums that were set for the newer one.</dd>
+        <p>It says whether two runs are comparable, and which facts changed between them. It matches their cases by id, and
+          lists which regressed, improved or moved within noise.</p>
+        <dl class="ideas"><dt>Reads</dt><dd>Two runs, and what was set for the newer one: the minimums, and the facts that must
+          match.</dd>
           <dt>Writes</dt><dd>No file. It hands on the lists.</dd>
           <dt>Read more</dt><dd><a href="https://github.com/malston/evalkit/blob/main/src/evalkit/compare.py">the code</a>
             and <a href="https://github.com/malston/evalkit/blob/main/docs/guide.md#comparing-runs-with-trials">comparing
@@ -625,8 +645,8 @@ button[aria-current="true"] { background: var(--accent); color: var(--on-accent)
             and <a href="https://github.com/malston/evalkit/blob/main/docs/why-evalkit.md#trials-and-flaky-cases">trials and
             flaky cases</a></dd></dl></li>
       <li id="part-report" data-module="report.py"><h3>report.py writes the text of the report</h3>
-        <p>A comparison opens with the verdict. Then come the numbers, and then the cases to look at. A report on one run
-          has no verdict.</p>
+        <p>A comparison opens with the verdict. Then come the facts that changed, the numbers, and the cases to look at. A
+          report on one run has no verdict, and neither has one on two runs that are not comparable.</p>
         <dl class="ideas"><dt>Reads</dt><dd>One run, or a comparison of two.</dd>
           <dt>Writes</dt><dd>The text of the report. <code>cli.py</code> saves or prints it.</dd>
           <dt>Read more</dt><dd><a href="https://github.com/malston/evalkit/blob/main/src/evalkit/report.py">the code</a>
@@ -705,7 +725,8 @@ button[aria-current="true"] { background: var(--accent); color: var(--on-accent)
     </tbody>
   </table></div>
   <p>The <a href="#exit">exit codes</a> mean the same for every command. <code>evalkit compare</code> checks something only
-    when you add <code data-option="compare">--fail-on-regression</code>, and with <code data-option="compare">-o, --output
+    when you add <code data-option="compare">--fail-on-regression</code>. If the two runs are not comparable, it then prints
+    the report and ends with exit code 2. With <code data-option="compare">-o, --output
     FILE</code> it writes the report to a file. The other two never check the answers.</p>
   <h3>Options of evalkit run</h3>
   <div class="wide"><table class="options">
@@ -739,7 +760,7 @@ button[aria-current="true"] { background: var(--accent); color: var(--on-accent)
     <tbody>
       <tr><th scope="rowgroup" colspan="2" class="group">What to compare with</th></tr>
       <tr><th scope="row"><code data-option="run">-b, --baseline FOLDER</code></th><td>This saved run, and not the one that
-        evalkit would choose.</td></tr>
+        evalkit would choose. If a fact that must match differs, the report says that the two are not comparable.</td></tr>
       <tr><th scope="row"><code data-option="run">--no-baseline</code></th><td>No earlier run.</td></tr>
     </tbody>
     <tbody>
@@ -749,7 +770,7 @@ button[aria-current="true"] { background: var(--accent); color: var(--on-accent)
       <tr><th scope="row"><code data-option="run">--max-error-rate RATE</code></th><td>A larger share of trials with an
         error than this.</td></tr>
       <tr><th scope="row"><code data-option="run">--fail-on-regression</code></th><td>A case that regressed, or a drop that
-        the suite check found.</td></tr>
+        the suite check found. With a baseline that is not comparable, no task runs.</td></tr>
     </tbody>
   </table></div>
   <p><code>--help</code> after a command lists its options, and <code data-option="evalkit">--version</code> after
@@ -768,8 +789,8 @@ button[aria-current="true"] { background: var(--accent); color: var(--on-accent)
   <div class="wide"><table class="options">
     <thead><tr><th scope="col">File</th><th scope="col">What is in it</th></tr></thead>
     <tbody>
-      <tr><th scope="row"><code data-file>run.json</code></th><td>The settings of the run, and the totals for each
-        scorer.</td></tr>
+      <tr><th scope="row"><code data-file>run.json</code></th><td>The settings of the run, the facts that the eval
+        recorded about it, and the totals for each scorer.</td></tr>
       <tr><th scope="row"><code data-file>results.jsonl</code></th><td>One line for each trial: the input, the answer, every
         score with its reason, and the error if there was one.</td></tr>
       <tr><th scope="row"><code data-file>report.md</code></th><td>The report for you to read. It is a text file in
@@ -803,6 +824,8 @@ button[aria-current="true"] { background: var(--accent); color: var(--on-accent)
     <dt>Regression</dt><dd>A case that a scorer passes less often than in the baseline, <a href="#change">by enough to
       count</a>.</dd>
     <dt>Required</dt><dd>Said of a scorer: a case fails when this scorer fails it, whatever the average.</dd>
+    <dt>Run facts</dt><dd>What shaped a run, as short texts that the eval records, such as the model of the judge or the
+      version of a prompt. The eval can say which of them must match in <a href="#change">two runs</a>.</dd>
     <dt>Subset</dt><dd>A selection of cases by tag that has a name, so that everybody runs the same one.</dd>
     <dt>Tag</dt><dd>A label on a case, to choose cases by.</dd>
     <dt>Trial</dt><dd>One try of one case. Here is <a href="#trial">the life of one</a>.</dd>
@@ -860,7 +883,9 @@ const rules = (() => {
   // How many trials must be lost or gained before a change counts.
   const smallestMove = (trials, mustAlwaysPass) => (mustAlwaysPass ? 1 : Math.ceil(Math.sqrt(trials)));
 
-  function compareRuns({ trials, cases, mustAlwaysPass }) {
+  function compareRuns({ trials, cases, mustAlwaysPass, judgeDiffers }) {
+    // The judge is a fact that must match.
+    if (judgeDiffers) return { verdict: "Not comparable" };
     const direction = (move, outOf) => (Math.abs(move) < smallestMove(outOf, mustAlwaysPass) ? 0 : Math.sign(move));
 
     function change(before, after, outOf) {
@@ -894,10 +919,15 @@ const rules = (() => {
     };
   }
 
-  // Reasons and `fell` are in the words that evalkit prints.
+  // Reasons and `fell` are in the words that evalkit prints. The baseline is null, "comparable" or "not comparable".
   function exitCode({ cases, trials, wrong, errored, maxErrorRate, passRate, passHatK, baseline, failOnRegression,
                       setupMistake }) {
     if (setupMistake) return { code: 2, reasons: [] };
+    const notComparable = baseline === "not comparable";
+    if (notComparable && failOnRegression) {
+      return { code: 2, reasons: ["--fail-on-regression can't check against the baseline, which is not comparable: "
+        + "judge is 'large' in the baseline and 'small' in the candidate"] };
+    }
     const all = cases * trials;
     // Handed out one to each case in turn, the errors first.
     const share = (n, i) => Math.floor(n / cases) + (i < n % cases ? 1 : 0);
@@ -922,7 +952,7 @@ const rules = (() => {
     tooLow("pass^k", always / cases, passHatK);
 
     let regressed = 0, fell = null;
-    if (baseline) {
+    if (baseline === "comparable") {
       const { cases: changes, total } = compareRuns({
         trials, cases: runs.map((after) => ({ before: { passed: trials, errored: 0 }, after })),
         mustAlwaysPass: passRate === 1 || passHatK === 1 });
@@ -931,8 +961,9 @@ const rules = (() => {
     }
     if (failOnRegression && regressed) reasons.push(`${regressed} case(s) regressed`);
     if (failOnRegression && fell) reasons.push(fell);
-    return { code: reasons.length ? 1 : 0, reasons, regressed, fell, passed: [passed, all, percent(passed / all)],
-             always: [always, cases, percent(always / cases)], errors: [errored, all, percent(errored / all)] };
+    return { code: reasons.length ? 1 : 0, reasons, regressed, fell, notComparable,
+             passed: [passed, all, percent(passed / all)], always: [always, cases, percent(always / cases)],
+             errors: [errored, all, percent(errored / all)] };
   }
 
   return { percent, caseVerdict, compareRuns, exitCode };
@@ -1101,7 +1132,8 @@ function showChange() {
   const rows = changeRows.filter((row) => !row.hidden);
   const run = (row, name) => ({ passed: inRow(row, `${name}-passed`), errored: inRow(row, `${name}-errored`) });
   const cases = rows.map((row) => ({ before: run(row, "before"), after: run(row, "after") }));
-  const result = rules.compareRuns({ trials, cases, mustAlwaysPass: read(byId("change-always")) });
+  const result = rules.compareRuns({ trials, cases, mustAlwaysPass: read(byId("change-always")),
+    judgeDiffers: read(byId("change-judge")) });
 
   for (const slider of byId("change-try").querySelectorAll("[type=range]")) {
     const alone = ["trials", "case-count"].includes(slider.name);
@@ -1109,6 +1141,15 @@ function showChange() {
   }
 
   const { needed, total, verdict } = result;
+  if (verdict === "Not comparable") {
+    say(byId("change-answer"), `The report opens with: ${verdict}.`, "unsure");
+    list(byId("change-details"), [
+      ["The judge must match, and it differs. So the report shows both judges and compares no case, whatever the numbers below.",
+        "unsure"],
+      ["The rest of the report is about the new run alone.", null],
+      ["evalkit would not pick this baseline itself. It passes over such a run, and says so.", null]]);
+    return;
+  }
   const names = rows.map((row) => row.querySelector("legend").textContent);
   const tones = { "Better": "good", "Worse": "bad", "Mixed": "bad", "Within noise": "unsure", "No change": null };
   say(byId("change-answer"), `The report opens with: ${verdict}.`, tones[verdict]);
@@ -1146,7 +1187,7 @@ for (const button of document.querySelectorAll("#change-try [data-example]")) {
   button.addEventListener("click", () => {
     const cases = CHANGE_EXAMPLES[button.dataset.example];
     const names = ["before-passed", "before-errored", "after-passed", "after-errored"];
-    fill([["change-trials", 5], ["change-count", cases.length], ["change-always", false],
+    fill([["change-trials", 5], ["change-count", cases.length], ["change-always", false], ["change-judge", false],
       ...cases.flatMap((numbers, i) => numbers.map((n, j) => [`${"abcd"[i]}-${names[j]}`, n]))], limitChange);
     showChange();
   });
@@ -1177,19 +1218,22 @@ function showExit() {
   const { code, reasons } = result;
   const answer = `Exit code ${code}: `;
   if (!result.passed) {
-    say(byId("exit-answer"), `${answer}the setup is wrong.`, "unsure");
-    list(byId("exit-details"), [["evalkit finds this before the first task runs, so there is no run to check.", null]]);
+    say(byId("exit-answer"), answer + (reasons.length ? "the runs are not comparable." : "the setup is wrong."), "unsure");
+    list(byId("exit-details"), [...reasons.map((reason) => [`evalkit prints: ${reason}`, "unsure"]),
+      ["evalkit finds this before the first task runs, so there is no run to check.", null]]);
     return;
   }
   say(byId("exit-answer"), answer + (reasons.length ? `${plural(reasons.length, "check")} failed.` : "every check passed."),
     reasons.length ? "bad" : "good");
-  const { regressed, fell, passed, always, errors } = result;
+  const { regressed, fell, notComparable, passed, always, errors } = result;
   const rate = ([n, all, text]) => `${n} of ${all} (${text})`;
   const drops = [...(regressed ? [plural(regressed, "regressed case")] : []), ...(fell ? ["a drop of the total"] : [])];
   list(byId("exit-details"), [
     ...reasons.map((reason) => [`evalkit prints: ${reason}`, "bad"]),
     ...(drops.length && !get("flag")
       ? [[`The report shows ${drops.join(" and ")}. Without --fail-on-regression that fails nothing.`, "unsure"]] : []),
+    ...(notComparable ? [["The report says: Not comparable. No case counts as a regression, and the other checks decide.",
+      "unsure"]] : []),
     [`Trials passed, the pass rate: ${rate(passed)}.`, null],
     [`Cases that passed every trial, pass^k: ${rate(always)}.`, null],
     [`Trials with an error: ${rate(errors)}.`, null],
@@ -1200,12 +1244,12 @@ const EXIT_EXAMPLES = {
   "one-in-20": { cases: 20, trials: 1, errored: 1 },
   "one-in-19": { cases: 19, trials: 1, errored: 1 },
   "one-lost": { cases: 4, trials: 5, wrong: 1, "hat-k": 1 },
-  "all-drop": { cases: 4, trials: 5, wrong: 8, baseline: true, flag: true },
+  "all-drop": { cases: 4, trials: 5, wrong: 8, baseline: '"comparable"', flag: true },
 };
 for (const button of document.querySelectorAll("#exit-try [data-example]")) {
   button.addEventListener("click", () => {
     const values = { cases: 1, trials: 1, wrong: 0, errored: 0, limit: DEFAULT_LIMIT, rate: null, "hat-k": null,
-      baseline: false, flag: false, mistake: false, ...EXIT_EXAMPLES[button.dataset.example] };
+      baseline: null, flag: false, mistake: false, ...EXIT_EXAMPLES[button.dataset.example] };
     fill(Object.entries(values).map(([name, value]) => [`exit-${name}`, value]), limitExit);
     showExit();
   });

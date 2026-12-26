@@ -82,7 +82,9 @@ olive-oil,"olive oil, to fry",olive oil
 
 The first run gets 7 of 8 items right and becomes the **baseline**. The second is compared with it. evalkit
 picks the baseline itself: the newest saved run of the same eval with the same case selection and trial count,
-in which at least one task succeeded and the error rate stayed within its limit. It matches cases by id.
+in which at least one task succeeded and the error rate stayed within its limit. If the eval names **run facts** that
+must match, such as the judge's model, they have to be equal too. evalkit picks the baseline before the first task
+runs, and matches cases by id.
 
 A **regression** is a case that a scorer passed in the baseline and fails now. An **improvement** is the reverse.
 The case as a whole can still pass.
@@ -108,8 +110,14 @@ When there is a baseline, the report opens with one of these verdicts:
 With trials, a scorer's total over all cases can also count as a change (see "Trials and flaky cases"). The
 verdict then names that scorer and both totals.
 
+Two runs that were graded in different ways can't be compared: a stricter judge would look like a worse system. So
+when a run fact that must match differs or is missing, the report opens with **Not comparable** in place of a verdict,
+shows both values, and goes on with the new run alone. evalkit never picks such a run itself. It says how many it
+passed over, and why.
+
 The exit code tells CI what happened: 0 when every check passed, 1 when a quality check failed, 2 when the run was
-set up wrong. With `--fail-on-regression`, any regression fails the build.
+set up wrong. With `--fail-on-regression`, any regression fails the build, and naming a baseline that is not comparable
+is a setup error.
 
 ## Three design choices and the failures they prevent
 
@@ -186,8 +194,8 @@ and it stays with you.
 ## Glossary
 
 **Baseline.** The earlier run a new run is compared against. evalkit picks the newest saved run of the
-same eval with the same case selection and trial count, in which at least one task succeeded and the error
-rate stayed within its limit.
+same eval with the same case selection, trial count and named run facts, in which at least one task succeeded and
+the error rate stayed within its limit.
 
 **Candidate.** The run that is compared with the baseline, usually the newer of the two.
 
@@ -238,6 +246,10 @@ loses at least the noise margin, or loses any trial if it must always pass).
 
 **Rubric.** The written grading guide a judge follows: dimensions, descriptions, and the meaning of points
 on the scale.
+
+**Run facts.** What shaped a run, as short texts that the eval gives: a prompt's version, the judge's model. A
+comparison shows the ones that changed. The ones that the eval names in `match_facts` must be equal, or the two runs
+are not comparable.
 
 **Run folder.** The folder where evalkit saves one run: its settings and summary, its results, and the report.
 

@@ -1,6 +1,6 @@
 # Spec: evalkit
 
-What evalkit does today, module by module, and the two parts planned next. For how to use it, read
+What evalkit does today, module by module, and the one part planned next. For how to use it, read
 [docs/guide.md](docs/guide.md).
 
 ## Objective
@@ -150,13 +150,13 @@ A run in which every task failed is unhealthy at any `max_error_rate`, including
 ## spec-cli
 
 `Eval(name, dataset, task, scorers, dataset_options, runner_options, thresholds, subsets, max_error_rate=0.05,
-description, base_dir, trials=1)`. Relative dataset paths resolve against `base_dir`, by default the folder of
-the file that defines the Eval. Thresholds map a score name, or `name:pass_rate`, `name:mean`, `name:pass@k` or
-`name:pass^k`, or `case` with any of these but `mean`, to a minimum from 0 to 1 (any other value is a setup
-error). Subsets are named tag selections; a bare string in place of a list of tags is a setup error. `evalkit
-run` loads evals, selects cases (`--tag`, `--all-tags`, `-x`, `--subset`, `--sample`, `--limit`, the last two 1
-or more; unknown tags fail with the list of known ones), runs, saves to `runs/<eval>/<run_id>/`, compares with a
-baseline, writes `report.md`, and exits 0, 1 or 2.
+description, base_dir, trials=1, run_facts, match_facts)`. Relative dataset paths resolve against `base_dir`, by
+default the folder of the file that defines the Eval. Thresholds map a score name, or `name:pass_rate`,
+`name:mean`, `name:pass@k` or `name:pass^k`, or `case` with any of these but `mean`, to a minimum from 0 to 1
+(any other value is a setup error). Subsets are named tag selections; a bare string in place of a list of tags
+is a setup error. `evalkit run` loads evals, selects cases (`--tag`, `--all-tags`, `-x`, `--subset`, `--sample`,
+`--limit`, the last two 1 or more; unknown tags fail with the list of known ones), runs, saves to
+`runs/<eval>/<run_id>/`, compares with a baseline, writes `report.md`, and exits 0, 1 or 2.
 
 Anything an eval file raises while it loads, `sys.exit()` included, is a setup error in `evalkit run` and `evalkit
 list`. Only Ctrl-C passes through. stderr gets the Python traceback without evalkit's own frames, and then one
@@ -164,26 +164,33 @@ last line: the eval file, the line in it, the kind of error and its text. evalki
 `DatasetError`) and a missing file or module get one line and no traceback. `load_evals` raises `SpecError`, with
 the file's error as its `__cause__`.
 
-`evalkit run` loads the cases and builds the runner of every selected eval before any task runs, so a misspelled
-option, an unknown tag or a missing dataset file costs nothing. It also means that an eval can't read a dataset
-that an earlier eval in the same command writes. An error in this step starts with `Eval 'NAME': `, except a
-`ValueError` or a `FileNotFoundError`, which keep their own words.
+`evalkit run` loads the cases, builds the runner, and finds and loads the baseline of every selected eval before any
+task runs, so a misspelled option, an unknown tag or a missing dataset file costs nothing. It also means that an
+eval can't read a dataset that an earlier eval in the same command writes, and is not compared with a run that the
+same command saves. An error in this step starts with `Eval 'NAME': `. Two kinds keep their own words: a
+`ValueError` or a `FileNotFoundError` from loading the cases or building the runner, and the error for a damaged
+`run.json` that evalkit reads while it looks for the newest run.
+
+A baseline folder that is missing or is no saved run, and an `--out` in which the eval's folder can't be made or
+written to, are setup errors of one line, found before any task runs. When all evals are ready, evalkit makes their
+folders.
 
 `evalkit compare` reports on two saved runs, `evalkit report` prints the report on one, and `evalkit list` shows
 the evals in a file with their scorers, cases, tags and subsets.
 
 ## compare-report
 
-Baseline: the newest saved run of the same eval with the same case selection and trial count, in which at least
-one task succeeded and whose error rate is within its limit. When there is none, evalkit says whether this run
-becomes one. Comparison matches cases by id: per scorer, a regression passed before and fails now, an
-improvement the reverse. When there is a baseline, the report opens with a verdict (Better, Worse, Mixed, Within
-noise, No change), then the error warning when over the limit saved with the run (with the candidate, in a
-comparison), per-scorer pass-rate deltas, the case pass rate with its rule, a per-tag table, regressions,
-improvements, still failing, and errors grouped by source and message shape. With `--fail-on-regression`, in
-`evalkit run` and in `evalkit compare`, the failed checks listed below the verdict include the regressions and
-the totals that fell. Warnings cover differing datasets, cases in only one run, regressions caused by errors,
-and added or dropped scorers.
+Baseline: the newest saved run of the same eval with the same case selection, trial count and named facts (see
+run-facts), in which at least one task succeeded and whose error rate is within its limit. When there is none,
+evalkit says whether this run becomes one. Comparison matches cases by id: per scorer, a regression passed
+before and fails now, an improvement the reverse. When there is a baseline, the report opens with a verdict
+(Better, Worse, Mixed, Within noise, No change), or with "Not comparable" and no comparison when the named facts
+are not equal. After a verdict comes the error warning when over the limit saved with the run (with the
+candidate, in a comparison), per-scorer pass-rate deltas, the case pass rate with its rule, a per-tag table,
+regressions, improvements, still failing, and errors grouped by source and message shape. With
+`--fail-on-regression`, in `evalkit run` and in `evalkit compare`, the failed checks listed below the verdict
+include the regressions and the totals that fell. Warnings cover differing datasets, cases in only one run,
+regressions caused by errors, and added or dropped scorers.
 
 "Still failing" lists verdict failures. One line per scorer names each that fails cases the verdict passes, for
 example "contains: fails 4 cases that pass overall". A still-failing case where every scorer passed is labelled
@@ -292,39 +299,44 @@ More noise margin examples, also at N=5 unless they say otherwise:
   a regression when only the candidate did.
 - Still failing: a case whose verdict fails 2 of 5 trials in both runs is listed with 2 failed trials.
 
-## exercises
+## run-facts
 
-Three hands-on exercises for people new to evalkit. Each has a starter file, a check for a
-finished answer, and a worked solution. They need no network and no API key. The suite runs the checks against the
-solutions.
-
----
-
-# Planned next, not built
-
-## Run facts
-
-Runs compare only when what shaped them matches.
-The caller computes those facts; evalkit stores and compares them.
-- `Eval(run_facts=...)` takes a mapping, or a function called once before the first trial, that returns a
-  flat mapping of strings. `run.json` saves it.
-- `Eval(match_facts=(...))` names the keys that must be equal for the automatic baseline. A run whose named
-  facts differ is skipped, and the report says how many runs it skipped and why.
-- Facts not named in `match_facts` that differ from the baseline show under "What changed since the
-  baseline".
-- `match_facts` should name everything that grades the output: judge model and settings, a hash of the rubric,
-  a hash of the scorer code, and the evalkit version. evalkit cannot tell when one is missing. Facts are taken
-  before the first trial, so a model that the task reports only while running cannot be one: have the task ask
-  for a named model, and record that name.
-- `run.json` saves the `match_facts` names, and `evalkit compare` uses the candidate's. When an explicit
-  `--baseline` or `evalkit compare` pairs runs whose named facts differ, or where a run lacks one, the report
-  opens with "Not comparable", lists each such fact with both values, and gives no Better or Worse. After that
-  it shows only the new run's own results, as in a report with no baseline: no regressions, improvements or
-  Moved within noise lists. With `--fail-on-regression` this is a setup error (exit 2): `evalkit run` raises
-  it before the first trial, and `evalkit compare` prints the report first.
-- A run saved without facts is never picked as the automatic baseline when `match_facts` is set, and the
-  report says so.
-- evalkit stores fact values as given and never opens or reads anything they name.
+Runs compare only when what shaped them matches. The caller computes those facts; evalkit stores and compares them.
+- `Eval(run_facts=...)` takes a flat mapping of strings to strings, or a function without arguments that returns
+  one. `evalkit run` calls the function once for each selected eval, after `Eval.runner()` has returned and before
+  the first task of any eval. The other commands never call it.
+- `Eval(match_facts=(...))` names the facts that must be equal. `run.json` saves both in `config`, as `run_facts` and
+  `match_facts`; an eval without them saves nothing about them.
+- Setup errors that name the eval, with no task called: facts that are not such a mapping, with the key; a function
+  that raises or calls `sys.exit()`, whatever it raises (only Ctrl-C passes through); `match_facts` that is a bare
+  string, or that names a fact which this run lacks.
+- Two runs are comparable when, for each name in the new run's `match_facts`, both have the fact and the values are
+  equal. A run without `match_facts` is comparable with any. For `evalkit compare` the new run is the candidate, and
+  its saved `match_facts` count.
+- The automatic baseline is the newest comparable run of those that qualify otherwise. The report and the terminal
+  say how many runs newer than it were passed over only because of their facts, and why: which named facts differ or
+  are missing, or that a run saved none. Without any comparable run, evalkit goes on as without an earlier run, and
+  gives the same line. The exit code does not change, with `--fail-on-regression` too. The line is only in the
+  terminal and in the saved `report.md`: `evalkit report` and `evalkit compare` leave it out.
+- When `--baseline` or `evalkit compare` pairs runs that are not comparable, the report opens with "Not comparable" and
+  lists each named fact that differs or is missing, with both values. It gives no verdict, no score differences and no
+  lists of regressions, improvements or moves within noise. After that it has the new run's own results, as in a
+  report on one run. `evalkit run` says it in the terminal too, and `render_comparison()` in Python. Failed
+  thresholds and the error alarm still decide the exit code.
+- With `--fail-on-regression` that is a setup error (exit 2). `evalkit run` raises it before the first task of any
+  eval, and `evalkit compare` prints or saves its report first.
+- In runs that are comparable, facts that differ, or that only one of them has, show under "What changed since the
+  baseline", with both values in full.
+- `match_facts` should name everything that grades the output: judge model and settings, a hash of the rubric, a hash
+  of the scorer code, and the evalkit version, or the commit when evalkit is installed from GitHub. evalkit cannot tell
+  when one is missing. Facts are taken before the first trial, so a model that the task reports only while running
+  cannot be one: have the task ask for a named model, and record that name.
+- Datasets that differ are a warning and do not make runs incomparable. The dataset fingerprint covers the cases only,
+  never the scorers or the judge.
+- evalkit stores fact values as given and never opens or reads anything they name. It saves and prints them in full,
+  so a fact must not hold a secret.
+- Runs saved by an older evalkit have no facts. They load and compare, and are never the automatic baseline when
+  `match_facts` is set.
 
 Acceptance: facts from a mapping and from a function both save to `run.json`, and the function is called
 once per run; a run whose named facts differ is skipped with the count and reason in the report; a
@@ -334,6 +346,16 @@ a fact value that is a path is never opened; an explicit baseline with a differe
 `--fail-on-regression`, with no task call made by `evalkit run`; that report shows the new run's own results
 and no regressions, improvements or Moved within noise lists, and `evalkit compare` prints it before it
 exits 2.
+
+## exercises
+
+Three hands-on exercises for people new to evalkit. Each has a starter file, a check for a
+finished answer, and a worked solution. They need no network and no API key. The suite runs the checks against the
+solutions.
+
+---
+
+# Planned next, not built
 
 ## Judge calibration
 

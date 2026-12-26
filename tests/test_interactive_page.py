@@ -464,9 +464,10 @@ def test_a_case_passes_on_the_page_when_it_passes_in_evalkit(answered):
 
 # ---- what changed between two runs? ---
 
-def two_runs(trials, *cases, always=False):
-    """What to ask about cases given as (passed, errored) in the baseline, then in the new run."""
-    return {"trials": trials, "mustAlwaysPass": always, "cases": [
+def two_runs(trials, *cases, always=False, judge=False):
+    """What to ask about cases given as (passed, errored) in the baseline, then in the new run. With ``judge``, another
+    judge graded the new run, and the judge is a fact that must match."""
+    return {"trials": trials, "mustAlwaysPass": always, "judgeDiffers": judge, "cases": [
         {"before": {"passed": bp, "errored": be}, "after": {"passed": ap, "errored": ae}}
         for (bp, be), (ap, ae) in cases]}
 
@@ -502,6 +503,7 @@ def two_run_inputs(page):
     trials, sizes, always = (offered(page, name) for name in ("trials", "case-count", "must-always-pass"))
     for name in ("before-passed", "before-errored", "after-passed", "after-errored"):
         assert offered(page, name) == (0, *trials)
+    assert offered(page, "judge-differs") == (False, True)
     dice = random.Random(0)
     mixes = [two_runs(n, *[(dice.choice(counts(n)), dice.choice(counts(n))) for _ in range(size)], always=a)
              for n in trials for size in sizes for a in always for _ in range(8)]
@@ -509,7 +511,7 @@ def two_run_inputs(page):
         *(two_runs(n, ((b, 0), (a, 0)), always=m) for n in trials for m in always
           for b, a in product(range(n + 1), repeat=2)),
         *(two_runs(n, change, always=m) for n in range(1, 6) for m in always for change in product(counts(n), repeat=2)),
-        *SPEC_EXAMPLES, *mixes]
+        *SPEC_EXAMPLES, *mixes, *({**asked, "judgeDiffers": True} for asked in [*SPEC_EXAMPLES, *mixes[::8]])]
 
 
 @lru_cache(maxsize=None)
@@ -532,10 +534,19 @@ ALWAYS = [{"correct": 1.0}, {"correct:pass_rate": 1.0}, {"correct:pass^k": 1.0}]
 NOT_ALWAYS = [{}, {"correct": 0.99}, {"correct:pass@k": 1.0}, {"correct:mean": 1.0}, {"case": 1.0, "case:pass^k": 1.0}]
 
 
+def judged(run, judge, **config):
+    """The run with its judge as a run fact that must match."""
+    return replace(run, config={**run.config, "run_facts": {"judge": judge}, "match_facts": ["judge"], **config})
+
+
 @lru_cache(maxsize=None)
-def evalkit_comparison(trials, before, after, thresholds):
-    baseline, new = saved_run(trials, before), saved_run(trials, after)
-    return compare_runs(baseline, replace(new, config={**new.config, "thresholds": dict(thresholds)}))
+def evalkit_comparison(trials, before, after, thresholds, judge="small"):
+    return compare_runs(judged(saved_run(trials, before), "small"),
+                        judged(saved_run(trials, after), judge, thresholds=dict(thresholds)))
+
+
+def report_opening(comparison):
+    return re.search(r"^\*\*([^*]+)\.\*\*", render_comparison(comparison), flags=re.M).group(1)
 
 
 def evalkit_words(comparison):
@@ -564,6 +575,8 @@ def smallest_drop_that_counts(trials, always):
 def evalkit_answer(asked, thresholds):
     trials, always = asked["trials"], asked["mustAlwaysPass"]
     before, after = (tuple((c[run]["passed"], c[run]["errored"]) for c in asked["cases"]) for run in ("before", "after"))
+    if asked["judgeDiffers"]:
+        return {"verdict": report_opening(evalkit_comparison(trials, before, after, tuple(thresholds.items()), "large"))}
     comparison = evalkit_comparison(trials, before, after, tuple(thresholds.items()))
     words, total = evalkit_words(comparison)
     out_of = trials * len(before)
@@ -581,7 +594,7 @@ def evalkit_answer(asked, thresholds):
         "cases": [{"change": word, "flakyBefore": b, "flakyAfter": a} for word, b, a in zip(words, *flaky)],
         "total": {"change": total, "before": sums[0][0], "after": sums[1][0], "outOf": out_of,
                   "needed": smallest_drop_that_counts(out_of, always)},
-        "verdict": re.search(r"^\*\*([^*]+)\.\*\*", render_comparison(comparison), flags=re.M).group(1),
+        "verdict": report_opening(comparison),
     }
 
 
@@ -593,7 +606,8 @@ def test_two_runs_compare_on_the_page_as_in_evalkit(answered):
     assert differences(pairs) == []
     # The cases above reach everything that evalkit can say.
     said = [evalkit for _, _, evalkit in pairs]
-    assert {e["verdict"] for e in said} == {"Better", "Worse", "Mixed", "Within noise", "No change"}
+    assert {e["verdict"] for e in said} == {"Better", "Worse", "Mixed", "Within noise", "No change", "Not comparable"}
+    said = [e for e in said if e["verdict"] != "Not comparable"]
     assert {c["change"] for e in said for c in e["cases"]} == {
         "regressed", "improved", "within noise", "errored", "no change"}
     assert {e["total"]["change"] for e in said} == {"regressed", "improved", "errored", "silent", "none"}
@@ -601,7 +615,10 @@ def test_two_runs_compare_on_the_page_as_in_evalkit(answered):
 
 # ---- which exit code? ---
 
-def one_run(cases, trials=1, wrong=0, errored=0, limit=0.05, rate=None, hat_k=None, baseline=False, flag=False,
+SAME_JUDGE, OTHER_JUDGE = "comparable", "not comparable"
+
+
+def one_run(cases, trials=1, wrong=0, errored=0, limit=0.05, rate=None, hat_k=None, baseline=None, flag=False,
             mistake=False):
     return {"cases": cases, "trials": trials, "wrong": wrong, "errored": errored, "maxErrorRate": limit,
             "passRate": rate, "passHatK": hat_k, "baseline": baseline, "failOnRegression": flag, "setupMistake": mistake}
@@ -612,26 +629,30 @@ def exit_inputs(page):
         "exit-cases", "exit-trials", "error-limit", "pass-rate", "pass-hat-k"))
     most = cases[-1] * trials[-1]
     assert offered(page, "wrong") == offered(page, "exit-errored") == tuple(range(most + 1))
-    assert {offered(page, name) for name in ("baseline", "fail-on-regression", "setup-mistake")} == {(False, True)}
+    assert offered(page, "baseline") == (None, SAME_JUDGE, OTHER_JUDGE)
+    assert {offered(page, name) for name in ("fail-on-regression", "setup-mistake")} == {(False, True)}
     dice = random.Random(0)
 
     def mix():
         n, k = dice.choice(cases), dice.choice(trials)
         wrong = dice.randint(0, n * k)
         return one_run(n, k, wrong, dice.randint(0, n * k - wrong), dice.choice(limits), dice.choice(rates),
-                       dice.choice(hat_ks), dice.random() < 0.5, dice.random() < 0.5)
+                       dice.choice(hat_ks), dice.choice((None, SAME_JUDGE, OTHER_JUDGE)), dice.random() < 0.5)
 
     return [
         one_run(20, errored=1), one_run(19, errored=1),                   # at the limit, and just above it
         one_run(4, 5, errored=20, limit=1), one_run(3, errored=3, limit=1), one_run(3, errored=2, limit=1),
         one_run(20, wrong=1, rate=0.95), one_run(20, wrong=2, rate=0.95),  # at the threshold, and one below
         one_run(4, 5, wrong=1, hat_k=1), one_run(4, 5, hat_k=1),
-        *(one_run(4, 5, wrong=n, baseline=True, flag=flag) for flag in (False, True)
+        *(one_run(4, 5, wrong=n, baseline=SAME_JUDGE, flag=flag) for flag in (False, True)
           for n in (3, 8, 12)),                                          # nothing, the total alone, then every case
-        one_run(4, 5, wrong=1, rate=1, baseline=True, flag=True),        # must always pass, so no margin
-        one_run(4, 5, errored=12, limit=1, baseline=True, flag=True),    # only errors
-        one_run(10, wrong=3, errored=2, rate=0.9, hat_k=0.9, baseline=True, flag=True),
-        one_run(4, 5, mistake=True), one_run(4, 5, wrong=20, rate=1, baseline=True, flag=True, mistake=True),
+        one_run(4, 5, wrong=1, rate=1, baseline=SAME_JUDGE, flag=True),        # must always pass, so no margin
+        one_run(4, 5, errored=12, limit=1, baseline=SAME_JUDGE, flag=True),    # only errors
+        one_run(10, wrong=3, errored=2, rate=0.9, hat_k=0.9, baseline=SAME_JUDGE, flag=True),
+        one_run(4, 5, mistake=True), one_run(4, 5, wrong=20, rate=1, baseline=SAME_JUDGE, flag=True, mistake=True),
+        *(one_run(4, 5, wrong=wrong, rate=rate, baseline=OTHER_JUDGE, flag=flag, mistake=mistake)
+          for wrong in (0, 12) for rate in (None, 0.9) for flag in (False, True) for mistake in (False, True)),
+        one_run(3, errored=3, baseline=OTHER_JUDGE), one_run(3, errored=3, baseline=OTHER_JUDGE, flag=True),
         *(one_run(n, k, wrong=1) for n in cases for k in trials[::2]),
         *(one_run(cases[-1], trials[-1], n, most - n, limit) for n, limit in zip(range(most + 1), limits * most)),
         *(one_run(10, 5, 5, rate=rate, hat_k=hat_k) for rate in rates for hat_k in hat_ks),
@@ -650,7 +671,8 @@ async def answer(case):
     return outcome
 
 demo = Eval(name="demo", dataset=Dataset([Example(str(i), i, "right") for i in range(len(left))]), task=answer,
-            scorers=[ExactMatch(name="correct")], trials={trials}, thresholds={thresholds}, max_error_rate={limit})
+            scorers=[ExactMatch(name="correct")], trials={trials}, thresholds={thresholds}, max_error_rate={limit},
+            run_facts={{"judge": "small"}}, match_facts=["judge"])
 """
 
 
@@ -666,15 +688,21 @@ def evalkit_exit(asked, folder, capsys):
     (folder / "demo.py").write_text(EVAL_FILE.format(
         outcomes=[ends[i::cases] for i in range(cases)], trials=trials, limit=asked["maxErrorRate"],
         thresholds={name: minimum for name, minimum in thresholds.items() if minimum is not None}))
-    against = ["--no-baseline"]
+    against, earlier = ["--no-baseline"], None
     if asked["baseline"]:
-        against = ["--baseline", str(saved_run(trials, ((trials, 0),) * cases).save(folder / "earlier"))]
+        judge = "small" if asked["baseline"] == SAME_JUDGE else "large"
+        earlier = str(judged(saved_run(trials, ((trials, 0),) * cases), judge).save(folder / "earlier"))
+        against = ["--baseline", earlier]
     code = main(["run", str(folder / "demo.py"), "-q", "-o", str(folder / "runs"), *against,
                  *["--fail-on-regression"] * asked["failOnRegression"]])
     out, err = capsys.readouterr()
     if code == EXIT_USAGE:
-        assert "thresholds for unknown scorers ['corect']" in err and not (folder / "runs").exists()
-        return {"code": code, "reasons": []}
+        assert not (folder / "runs").exists()
+        if asked["setupMistake"]:
+            assert "thresholds for unknown scorers ['corect']" in err
+            return {"code": code, "reasons": []}
+        [line] = err.splitlines()
+        return {"code": code, "reasons": [line.replace("evalkit: error: Eval 'demo': ", "").replace(earlier, "the baseline")]}
     # The page leaves out the most common error and the id of the baseline.
     reasons = [re.split(r" Most common | against ", line)[0].replace("FAIL demo: ", "") for line in err.splitlines()]
     [saved] = (folder / "runs" / "demo").iterdir()
@@ -684,6 +712,7 @@ def evalkit_exit(asked, folder, capsys):
     every_trial = [passed == n for passed, n in run.passes_by_case("correct").values()]
     return {"code": code, "reasons": reasons, "regressed": int(regressed.group(1)) if regressed else 0,
             "fell": fell.group(1) if fell else None,
+            "notComparable": bool(re.search(r"^vs .*: not comparable$", out, flags=re.M)),
             "passed": [run.summary()["correct"].n_passed, len(run), f"{run.summary()['correct'].pass_rate:.1%}"],
             "always": [sum(every_trial), cases, f"{run.trial_rates('correct').pass_hat_k:.1%}"],
             "errors": [len(run.errored_cases), len(run), f"{run.error_rate:.1%}"]}
@@ -698,5 +727,6 @@ def test_the_page_gives_the_exit_code_and_the_reasons_of_evalkit_run(answered, t
     assert {e["code"] for e in said} == {EXIT_OK, EXIT_FAIL, EXIT_USAGE}
     reasons = "\n".join(reason for e in said for reason in e["reasons"])
     for words in ("Every task failed", "had errors, above the", "correct: pass rate", "correct: pass^k",
-                  "case(s) regressed", "across all cases"):
+                  "case(s) regressed", "across all cases", "which is not comparable: judge is 'large' in the baseline"):
         assert words in reasons
+    assert {(e["code"], e["regressed"]) for e in said if e.get("notComparable")} == {(EXIT_OK, 0), (EXIT_FAIL, 0)}

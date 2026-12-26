@@ -7,19 +7,21 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import threading
 import traceback
+from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
 
 from . import __version__
-from .compare import Comparison, compare_runs
-from .dataset import DatasetError
+from .compare import Comparison, FactChange, compare_runs, unmatched_facts
+from .dataset import Dataset, DatasetError
 from .report import describe_selection, render_comparison, render_run
-from .runner import DEFAULT_MAX_ERROR_RATE, RunResult
+from .runner import DEFAULT_MAX_ERROR_RATE, Runner, RunResult
 from .scorers import score_names
-from .spec import Eval, SpecError, _CausedSpecError, _user_frames, load_evals
+from .spec import Eval, SpecError, _CausedSpecError, _read_facts, _user_frames, load_evals
 
 EXIT_OK, EXIT_FAIL, EXIT_USAGE = 0, 1, 2
 
@@ -65,8 +67,8 @@ def _parser() -> argparse.ArgumentParser:
     base = run.add_mutually_exclusive_group()
     base.add_argument("-b", "--baseline", default="latest",
                       help="run directory to compare against, or 'latest' (default) for the "
-                           "newest earlier run of the same eval with the same selection of cases and "
-                           "number of trials; runs with too many errors are skipped")
+                           "newest earlier run of the same eval with the same selection of cases, number "
+                           "of trials and facts named in match_facts; runs with too many errors are skipped")
     base.add_argument("--no-baseline", action="store_true", help="don't compare")
     run.add_argument("-t", "--tag", action="append", default=[], dest="tags", metavar="TAG",
                      help="only cases with this tag, e.g. --tag quick (repeatable: any of them)")
@@ -136,17 +138,18 @@ def _parse_thresholds(items: list[str]) -> dict[str, float]:
     return out
 
 
-def _latest_run(directory: Path, selection: dict, trials: int) -> Path | None:
-    """The newest saved run in ``directory`` with the same case selection and trials per case in
-    which a task succeeded.
+def _latest_run(directory: Path, selection: dict, trials: int, facts: dict) -> tuple[Path | None, str]:
+    """The newest saved run in ``directory`` with the same case selection, trials per case and named
+    facts in which a task succeeded, and a line on the newer runs that only their facts ruled out.
 
     Matching the selection means a ``--tag quick`` run is compared with the
     last ``--tag quick`` run, not with a run of every case. Runs with
     more errors than their error-rate limit (a missing API key, an outage) are
     skipped, so they never become the baseline for the next comparison.
     """
-    if not directory.is_dir():
-        return None
+    if not os.path.isdir(directory):  # Path.is_dir() raises when a folder above can't be read
+        return None, ""
+    passed_over = []
     # Run ids start with a UTC timestamp, so name order is time order.
     for run in sorted((p for p in directory.iterdir() if (p / "run.json").is_file()), reverse=True):
         meta = json.loads((run / "run.json").read_text())
@@ -155,9 +158,31 @@ def _latest_run(directory: Path, selection: dict, trials: int) -> Path | None:
             continue
         if config.get("trials", 1) != trials:  # runs from before trials ran each case once
             continue
-        if _can_be_baseline(meta):
-            return run
-    return None
+        if not _can_be_baseline(meta):
+            continue
+        if not unmatched_facts(config, facts):
+            return run, _describe_passed_over(passed_over, facts, "run{s} newer than the baseline")
+        passed_over.append(config)
+    return None, _describe_passed_over(passed_over, facts, "earlier run{s}")
+
+
+def _describe_passed_over(configs: list[dict], facts: dict, which: str) -> str:
+    """How many runs were no baseline only because of their facts, and why. "" for none."""
+    if not configs:
+        return ""
+    several = len(configs) > 1
+    with_facts = [config["run_facts"] for config in configs if config.get("run_facts")]
+    reasons = []
+    for name in facts["match_facts"]:
+        found = [saved[name] for saved in with_facts if name in saved]
+        for word, n in (("differs", sum(value != facts["run_facts"][name] for value in found)),
+                        ("is missing", len(with_facts) - len(found))):
+            if n:
+                reasons.append(f"{name} {word}" + (f" in {n}" if several else ""))
+    n_without = len(configs) - len(with_facts)
+    if n_without:
+        reasons.append(f"{n_without if several else 'it'} saved no run facts")
+    return f"Passed over {len(configs)} {which.format(s='s' if several else '')}: {', '.join(reasons)}."
 
 
 def _can_be_baseline(meta: dict) -> bool:
@@ -231,8 +256,23 @@ def _select(evals: list[Eval], names: list[str] | None) -> list[Eval]:
     return [by_name[n] for n in names]
 
 
-def _prepare(ev: Eval, args: argparse.Namespace):
-    """Load and select the cases of one eval and build its runner; return (dataset, selection, runner, progress).
+@dataclass(frozen=True)
+class _Prepared:
+    """One eval, ready to run: everything that can be wrong with its setup is checked."""
+
+    dataset: Dataset
+    selection: dict
+    runner: Runner
+    progress: _Progress
+    facts: dict  # what run.json saves about its run facts
+    folder: Path  # where its runs are saved
+    baseline_dir: Path | None
+    baseline: RunResult | None
+    passed_over: str  # a line on the runs that can't be its baseline because of their facts, or ""
+
+
+def _prepare(ev: Eval, args: argparse.Namespace) -> _Prepared:
+    """Load and select the cases of one eval, build its runner, read its run facts and load its baseline.
 
     A mistake in the eval's options shows here, before any task runs.
     """
@@ -240,11 +280,49 @@ def _prepare(ev: Eval, args: argparse.Namespace):
         ds, selection = _select_cases(ev, ev.load_dataset(), args)
         trials = ev.trials if args.trials is None else args.trials
         progress = _Progress(ev.name, len(ds) * trials, not args.quiet)
-        return ds, selection, ev.runner(concurrency=args.concurrency, trials=trials, on_result=progress), progress
+        runner = ev.runner(concurrency=args.concurrency, trials=trials, on_result=progress)
+        facts = _read_facts(ev)  # after runner(), in which a subclass of Eval can set up what they say
+        folder = Path(args.out) / ev.name
+        baseline_dir, passed_over = None, ""
+        if not args.no_baseline:
+            baseline_dir, passed_over = (_latest_run(folder, selection, runner.trials, facts)
+                                         if args.baseline == "latest" else (Path(args.baseline), ""))
+        baseline = None if baseline_dir is None else _load_baseline(ev, baseline_dir)
+        if args.fail_on_regression and baseline is not None:
+            unmatched = unmatched_facts(baseline.config, facts)
+            if unmatched:
+                raise SpecError(f"Eval {ev.name!r}: {_cannot_check(args.baseline, unmatched)}")
+        return _Prepared(ds, selection, runner, progress, facts, folder, baseline_dir, baseline, passed_over)
     except (KeyboardInterrupt, *_USAGE_ERRORS):
         raise
     except BaseException as e:  # a loader of the user's can call sys.exit()
         raise _CausedSpecError(f"Eval {ev.name!r}", e) from e
+
+
+def _cannot_check(baseline: str, unmatched: list[FactChange]) -> str:
+    """The setup error for ``--fail-on-regression`` with two runs that are not comparable."""
+    return (f"--fail-on-regression can't check against {baseline}, which is not comparable: "
+            f"{'; '.join(map(str, unmatched))}")
+
+
+def _load_baseline(ev: Eval, folder: Path) -> RunResult:
+    try:
+        return RunResult.load(folder)
+    except FileNotFoundError as e:
+        raise SpecError(f"Eval {ev.name!r}: {e}") from None
+    except Exception as e:  # files that evalkit did not write can be wrong in any way
+        raise SpecError(f"Eval {ev.name!r}: {folder} is not a saved evalkit run ({type(e).__name__}: {e})") from None
+
+
+def _make_folder(ev: Eval, folder: Path) -> None:
+    """Make the folder for an eval's runs, so that no run is lost because it can't be saved."""
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        problem = None if os.access(folder, os.W_OK | os.X_OK) else "Permission denied"
+    except OSError as e:
+        problem = e.strerror
+    if problem:
+        raise SpecError(f"Eval {ev.name!r}: can't save runs in {folder}: {problem}")
 
 
 def _cmd_run(args: argparse.Namespace) -> int:
@@ -257,51 +335,55 @@ def _cmd_run(args: argparse.Namespace) -> int:
     for ev in evals:
         ev.check_threshold_keys(extra_thresholds)
     prepared = [_prepare(ev, args) for ev in evals]
+    for ev, ready in zip(evals, prepared):
+        _make_folder(ev, ready.folder)
     failed = False
 
-    for ev, (ds, selection, runner, progress) in zip(evals, prepared):
-        eval_dir = Path(args.out) / ev.name
-        baseline_dir = None
-        if not args.no_baseline:
-            baseline_dir = (_latest_run(eval_dir, selection, runner.trials) if args.baseline == "latest"
-                            else Path(args.baseline))
-
-        result = runner.run(ds)
-        progress.close()
-        result.config["eval"] = ev.name
-        if selection:
-            result.config["selection"] = selection
-            print(f"Selection: {describe_selection(selection)} ({len(ds)} cases)")
+    for ev, ready in zip(evals, prepared):
+        result = ready.runner.run(ready.dataset)
+        ready.progress.close()
+        result.config.update(eval=ev.name, **ready.facts)
+        if ready.selection:
+            result.config["selection"] = ready.selection
+            print(f"Selection: {describe_selection(ready.selection)} ({len(ready.dataset)} cases)")
         max_error_rate = ev.max_error_rate if args.max_error_rate is None else args.max_error_rate
         result.config["max_error_rate"] = max_error_rate
         # Saved for later comparisons: a scorer that must always pass has no noise margin.
         result.config["thresholds"] = {**ev.thresholds, **extra_thresholds}
         # Errors first: with too many of them, the score thresholds below say nothing.
         problems = result.health(max_error_rate) + ev.check_thresholds(result, extra_thresholds)
-        run_dir = result.save(eval_dir)
+        run_dir = result.save(ready.folder)
 
         print(result.format_summary())
         for g in result.error_groups()[:3]:
             print(f"  error x{g.count} in {g.source}: {g.message[:150]}")
-        if baseline_dir is not None:
-            comparison = compare_runs(RunResult.load(baseline_dir), result)
+        if ready.baseline is not None:
+            comparison = compare_runs(ready.baseline, result)
             if args.fail_on_regression:
                 problems = [*problems, *_regression_problems(comparison)]
             report = render_comparison(comparison, threshold_problems=problems,
-                                       max_error_rate=max_error_rate)
-            n_reg, n_imp = len(comparison.regressions), len(comparison.improvements)
-            print(f"vs {baseline_dir.name}: {n_imp} improved, {n_reg} regressed")
-            for change in comparison.suite:
-                print(f"  {change} across all cases")
-            for d in comparison.scorers.values():
-                if d.pass_rate_delta:
-                    print(f"  {d.name}: {d.pass_rate_delta * 100:+.1f} pts")
+                                       max_error_rate=max_error_rate, passed_over=ready.passed_over)
+            if comparison.comparable:
+                n_reg, n_imp = len(comparison.regressions), len(comparison.improvements)
+                print(f"vs {ready.baseline_dir.name}: {n_imp} improved, {n_reg} regressed")
+                for change in comparison.suite:
+                    print(f"  {change} across all cases")
+                for d in comparison.scorers.values():
+                    if d.pass_rate_delta:
+                        print(f"  {d.name}: {d.pass_rate_delta * 100:+.1f} pts")
+            else:
+                print(f"vs {ready.baseline_dir.name}: not comparable")
+                for fact in comparison.unmatched_facts:
+                    print(f"  {fact}")
         else:
-            report = render_run(result, threshold_problems=problems, max_error_rate=max_error_rate)
+            report = render_run(result, threshold_problems=problems, max_error_rate=max_error_rate,
+                                passed_over=ready.passed_over)
             if args.baseline == "latest" and not args.no_baseline:
                 print("No previous run to compare against; this run is now the baseline."
                       if _can_be_baseline(result.to_dict()) else
                       "No previous run to compare against. This run had too many errors to become the baseline.")
+        if ready.passed_over:
+            print(ready.passed_over)
         (run_dir / "report.md").write_text(report, encoding="utf-8")
         print(f"Report: {run_dir / 'report.md'}")
 
@@ -329,7 +411,7 @@ def _saved_error_limit(run: RunResult) -> float:
 
 def _cmd_compare(args: argparse.Namespace) -> int:
     comparison = compare_runs(RunResult.load(args.baseline), RunResult.load(args.candidate))
-    problems = _regression_problems(comparison) if args.fail_on_regression else []
+    problems = _regression_problems(comparison) if args.fail_on_regression and comparison.comparable else []
     report = render_comparison(comparison, threshold_problems=problems,
                                max_error_rate=_saved_error_limit(comparison.candidate))
     if args.output:
@@ -337,6 +419,8 @@ def _cmd_compare(args: argparse.Namespace) -> int:
         print(f"Report: {args.output}")
     else:
         print(report, end="")
+    if args.fail_on_regression and not comparison.comparable:
+        raise SpecError(_cannot_check(args.baseline, comparison.unmatched_facts))
     return EXIT_FAIL if problems else EXIT_OK
 
 

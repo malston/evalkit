@@ -123,18 +123,74 @@ evalkit list evals/support.py
 Each run is saved to `runs/<eval>/<run_id>/` (`run.json`, `results.jsonl`, `report.md`) and is
 automatically compared with the newest earlier run of the same eval that has the same selection of cases and
 the same number of [trials](#trials) per case (`--baseline DIR` to pick one, `--no-baseline` to skip).
+If the eval names [facts that must match](#run-facts), they have to be equal too. evalkit picks and loads the
+baseline before the first task runs.
 
 A run that failed a threshold can be that baseline. A run where every task failed, or with errors above its
 limit, never is, and says so when there is no earlier run to compare with.
 
+### Run facts
+
+Scores also move when the grading changes. After a change of the judge's model, a comparison with yesterday's run
+says something about the judge and nothing about your system. evalkit can't see such a change, so an eval can
+record what shaped a run, its **run facts**, and name the ones that must be equal in two runs:
+
+```python
+import hashlib
+from evalkit import CORRECTNESS, Eval, LLMJudge, anthropic_judge
+
+JUDGE = "claude-opus-5-5"
+RUBRIC = "Replies to customer support tickets."
+judge = LLMJudge([CORRECTNESS], instructions=RUBRIC, client=anthropic_judge(model=JUDGE))
+
+support = Eval(name="support-replies", dataset="tickets.jsonl", task=reply_to_ticket, scorers=[judge],
+               run_facts={"judge": JUDGE,
+                          "rubric": hashlib.sha256(f"{CORRECTNESS} {RUBRIC}".encode()).hexdigest(),
+                          "prompt": "v7"},
+               match_facts=["judge", "rubric"])
+```
+
+Runs with another judge or another rubric are now **not comparable** with this one:
+
+- The automatic baseline is the newest run whose named facts are equal. The report and the terminal say how many
+  runs were passed over, and why:
+  `Passed over 2 runs newer than the baseline: judge differs in 1, 1 saved no run facts.`
+- When no earlier run is left, `--fail-on-regression` has nothing to check: the first run after a change of the judge
+  can exit with 0 even if the answers got worse. Set a minimum too, with `thresholds=` or `--fail-under`.
+- If you pick a run that is not comparable with `--baseline`, or give it to `evalkit compare`, the report opens with
+  **Not comparable** and both values of each fact, and gives no verdict. The rest of it is about the new run alone,
+  and its other checks still decide the exit code. With `--fail-on-regression` that is a setup error, exit code 2,
+  and `evalkit run` stops before the first task.
+
+The prompt is what you want to test, so it is not in `match_facts`. The report only shows that it changed.
+
+Name everything that grades the output in `match_facts`:
+
+- the judge's model and its settings;
+- a hash of the rubric, and one of your scorers' code;
+- evalkit's version, or the commit when you install evalkit from GitHub. The version text can stay the same from
+  one commit to the next.
+
+evalkit can't tell when one is missing. The dataset's fingerprint does not help here: it covers the cases only, never
+the scorers or the judge. When the fingerprints of two runs differ, the report warns, and still compares them.
+
+`run_facts` takes a mapping of strings to strings, or a function that returns one. `evalkit run` calls the function
+once, before the first task, so a model that your task learns only while it runs can't be a fact: ask for a model by
+name, and record that name. evalkit saves the values in `run.json` as they are, and never opens a file that one of
+them names. It also prints them in full, so never put a secret in a fact.
+
 ### The report
 
-When there is a baseline, the report opens with a verdict (Better / Worse / Mixed / Within noise / No change),
-then pass-rate deltas per scorer, then the exact cases that **regressed** on a scorer (passed before, fail
-now) or **improved**, with inputs, both outputs, and the scorer's reason. Pass rates can hide movement: a change
-that fixes one case and breaks another shows 0.0 pts but is reported as Mixed with both cases listed.
+When there is a baseline, the report opens with a verdict (Better / Worse / Mixed / Within noise / No change), or
+with **Not comparable** when [facts that must match](#run-facts) don't. After a verdict come the pass-rate deltas
+per scorer, then the exact cases that **regressed** on a scorer (passed before, fail now) or **improved**, with
+inputs, both outputs, and the scorer's reason. Pass rates can hide movement: a change that fixes one case and breaks
+another shows 0.0 pts but is reported as Mixed with both cases listed.
 With `--fail-on-regression`, the report lists the regressions that failed the run under **Checks that
 failed**.
+
+**What changed since the baseline** lists the [run facts](#run-facts) that differ, with both values. Without a
+difference, the report leaves it out.
 
 With more than one trial per case, a change must be larger than chance would explain (see
 [Trials](#trials)). **Within noise** means that some pass counts changed and none by enough to count, and it
@@ -163,10 +219,14 @@ Exit codes are ready for CI:
     stderr names the file and the line;
   - a misspelled option of `Eval`, or in `runner_options` or `dataset_options`;
   - a trial count, `--limit` or `--sample` below 1;
+  - a `--baseline` folder that is missing or holds no saved run, or an `--out` folder that can't be written to;
+  - `run_facts` that are not strings, or a name in `match_facts` that they lack;
+  - `--fail-on-regression` with a baseline that is [not comparable](#run-facts). `evalkit compare` prints or saves its
+    report first;
   - a threshold outside 0 to 1, or on an unknown scorer or statistic, such as `"name:median"`.
 
-evalkit loads the cases of every selected eval first. If one eval writes a dataset that another one reads, run
-them with two commands.
+evalkit loads the cases and the baseline of every selected eval first. If one eval writes a dataset that another
+one reads, run them with two commands.
 
 Thresholds apply to pass rates by default; `"name:mean"` (or `--fail-under name:mean=0.8`) applies
 one to the mean, which suits continuous scores. `"name:pass@k"` and `"name:pass^k"` apply one to how

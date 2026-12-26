@@ -16,11 +16,13 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from fractions import Fraction
+from typing import Any
 
 from .runner import ExampleResult, RunResult, ScorerSummary
 from .trials import change_direction
 
-__all__ = ["CaseChange", "CountChange", "PassCount", "ScorerDelta", "Comparison", "compare_runs"]
+__all__ = ["CaseChange", "CountChange", "FactChange", "PassCount", "ScorerDelta", "Comparison", "compare_runs",
+           "unmatched_facts"]
 
 
 @dataclass(frozen=True)
@@ -36,12 +38,6 @@ class ScorerDelta:
         if self.baseline is None or self.candidate is None:
             return None
         return self.candidate.pass_rate - self.baseline.pass_rate
-
-    @property
-    def mean_delta(self) -> float | None:
-        if self.baseline is None or self.candidate is None:
-            return None
-        return self.candidate.mean - self.baseline.mean
 
 
 @dataclass(frozen=True)
@@ -99,8 +95,33 @@ class CaseChange:
     counts: tuple[CountChange, ...] = ()  # one per scorer, in the same order
 
 
+@dataclass(frozen=True)
+class FactChange:
+    """One run fact in both runs. None: the run did not save it."""
+
+    name: str
+    baseline: str | None
+    candidate: str | None
+
+    def __str__(self) -> str:
+        base, cand = ("not saved" if value is None else repr(value) for value in (self.baseline, self.candidate))
+        return f"{self.name} is {base} in the baseline and {cand} in the candidate"
+
+
+def unmatched_facts(baseline: Mapping[str, Any], candidate: Mapping[str, Any]) -> list[FactChange]:
+    """The facts in the candidate's ``match_facts`` that differ or that a run lacks, from the ``config`` of each run.
+
+    With any, the runs are not comparable: they may have been graded in different ways.
+    """
+    base, cand = (config.get("run_facts") or {} for config in (baseline, candidate))
+    return [FactChange(name, base.get(name), cand.get(name)) for name in candidate.get("match_facts") or ()
+            if name not in base or base[name] != cand.get(name)]
+
+
 @dataclass
 class Comparison:
+    """What changed between two runs. When they are not ``comparable``, the changes say nothing about the system."""
+
     baseline: RunResult
     candidate: RunResult
     scorers: dict[str, ScorerDelta]
@@ -128,6 +149,21 @@ class Comparison:
     @property
     def same_dataset(self) -> bool:
         return self.baseline.dataset_fingerprint == self.candidate.dataset_fingerprint
+
+    @property
+    def unmatched_facts(self) -> list[FactChange]:
+        return unmatched_facts(self.baseline.config, self.candidate.config)
+
+    @property
+    def comparable(self) -> bool:
+        return not self.unmatched_facts
+
+    @property
+    def changed_facts(self) -> list[FactChange]:
+        """The run facts that differ, or that only one of the runs has."""
+        base, cand = (run.config.get("run_facts") or {} for run in (self.baseline, self.candidate))
+        return [FactChange(name, base.get(name), cand.get(name)) for name in {**cand, **base}
+                if base.get(name) != cand.get(name)]
 
     @property
     def n_shared(self) -> int:

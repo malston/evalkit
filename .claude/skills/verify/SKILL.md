@@ -6,8 +6,8 @@ description: Runs evalkit from the command line, offline and free, and checks wh
 # Verify evalkit by running it
 
 evalkit runs a task on every case of a dataset, scores each output, saves the run, compares it with the
-previous one, and exits 0 (checks passed), 1 (a check failed) or 2 (usage error). Run steps 1 to 4, which take a
-few seconds, then do step 5.
+previous one, and exits 0 (checks passed), 1 (a check failed) or 2 (usage error). Run steps 1 to 5, which take a
+few seconds, then do step 6.
 
 - In every block, replace `<checkout>` with the full path of the checkout you are testing. Keep the `cd`, even if
   you are already there: Claude Code can put the shell back in the folder the session started in after each call,
@@ -225,9 +225,93 @@ In the report, `primes` fails `correctness` ("Lists 9, which is not prime."), `b
 `completeness`, and those three fail `judge` with `below threshold: ` and the dimension that failed. The "By tag"
 table has `| two-part | 3 | 100.0% | 33.3% | 100.0% | 33.3% |`.
 
-## 5. Run what your change touches
+## 5. Baselines and run facts
 
-Steps 1 to 4 check only that evalkit works in general. Now run the behavior your change touches, the way a user
+```sh
+cd "<checkout>" || exit 1
+OUT=$(mktemp -d); echo "OUT=$OUT"
+cat > "$OUT/facts.py" <<'EOF'
+import os
+from pathlib import Path
+import evalkit
+from evalkit import Dataset, Eval, ExactMatch, Example
+print("evalkit code:", evalkit.__file__)
+def task(text):
+    with Path(__file__).with_name("calls.txt").open("a") as f:
+        f.write("called\n")
+    return text
+facts = Eval("facts", Dataset([Example("a", "a", "a")]), task, [ExactMatch()],
+             run_facts=lambda: {"prompt": os.environ["PROMPT"], "judge": os.environ["JUDGE"]}, match_facts=["judge"])
+EOF
+export PROMPT=p1 JUDGE=small
+env -u ANTHROPIC_API_KEY .venv/bin/evalkit run "$OUT/facts.py" -o "$OUT/runs" --baseline "$OUT/nowhere"; echo "exit $?"
+env -u ANTHROPIC_API_KEY .venv/bin/evalkit run "$OUT/facts.py" -o "$OUT/facts.py"; echo "exit $?"
+ls "$OUT"
+env -u ANTHROPIC_API_KEY .venv/bin/evalkit run "$OUT/facts.py" -o "$OUT/runs"; echo "exit $?"
+env -u ANTHROPIC_API_KEY PROMPT=p2 .venv/bin/evalkit run "$OUT/facts.py" -o "$OUT/runs" > "$OUT/changed.txt"; echo "exit $?"
+cat "$OUT/changed.txt" "$(sed -n 's/^Report: //p' "$OUT/changed.txt")"
+A=$(printf '%s\n' "$OUT"/runs/facts/* | head -1)
+env -u ANTHROPIC_API_KEY JUDGE=large .venv/bin/evalkit run "$OUT/facts.py" -o "$OUT/runs"; echo "exit $?"
+env -u ANTHROPIC_API_KEY PROMPT=p2 .venv/bin/evalkit run "$OUT/facts.py" -o "$OUT/runs"; echo "exit $?"
+wc -l < "$OUT/calls.txt"
+env -u ANTHROPIC_API_KEY JUDGE=large .venv/bin/evalkit run "$OUT/facts.py" -o "$OUT/runs" --baseline "$A" --fail-on-regression; echo "exit $?"
+wc -l < "$OUT/calls.txt"
+env -u ANTHROPIC_API_KEY JUDGE=large .venv/bin/evalkit run "$OUT/facts.py" -o "$OUT/runs" --baseline "$A" > "$OUT/other.txt"; echo "exit $?"
+B=$(printf '%s\n' "$OUT"/runs/facts/* | tail -1)
+cat "$OUT/other.txt" "$B/report.md"
+env -u ANTHROPIC_API_KEY .venv/bin/evalkit compare "$A" "$B" --fail-on-regression > "$OUT/compare.md"; echo "exit $?"
+diff "$OUT/compare.md" "$B/report.md" && echo "compare: same as saved"
+```
+
+Each run prints `evalkit code: <path>`, as in step 2.
+
+- **`--baseline` with a folder that does not exist:** exit 2, no summary, only `evalkit: error: Eval 'facts':
+  <OUT>/nowhere is not a saved evalkit run (missing run.json)`.
+- **`-o` with the name of a file:** exit 2, no summary, only `evalkit: error: Eval 'facts': can't save runs in
+  <OUT>/facts.py/facts: Not a directory`.
+- **No task called:** `ls` shows neither `calls.txt`, which the task writes, nor `runs`.
+- **A fact that changed:** both runs exit 0. The second says `vs <id>: 0 improved, 0 regressed`, and its report has
+  this between the table of the two runs and `## Scores`:
+
+  ```
+  ## What changed since the baseline
+
+  | fact | baseline | candidate |
+  | `prompt` | `p1` | `p2` |
+  ```
+- **No comparable run:** the first run with the judge `large` exits 0. It says `No previous run to compare against;
+  this run is now the baseline.` and then `Passed over 2 earlier runs: judge differs in 2.`
+- **A run passed over:** the next run, with the judge `small` again, exits 0. It says `vs <id>: 0 improved, 0
+  regressed`, with the id of the second run, and then `Passed over 1 run newer than the baseline: judge differs.`
+- **Not comparable, with `--fail-on-regression`:** exit 2, no summary, only `evalkit: error: Eval 'facts':
+  --fail-on-regression can't check against <OUT>/runs/facts/<id>, which is not comparable: judge is 'small' in the
+  baseline and 'large' in the candidate`. No task was called: `calls.txt` has 4 lines before it and after it.
+- **Not comparable, without the flag:** exit 0. Where another run says how many cases improved, this one has:
+
+  ```
+  vs <id>: not comparable
+    judge is 'small' in the baseline and 'large' in the candidate
+  ```
+
+  Its report has no verdict and no score differences. After this start come the lines of a report on one run, from
+  `- **Run:**` on:
+
+  ```
+  # Eval comparison: facts
+
+  **Not comparable.** These run facts must be equal in both runs, and they are not:
+
+  | fact | baseline | candidate |
+  | `judge` | `small` | `large` |
+
+  So there is no verdict against the baseline, `<id>`. The rest is about the candidate alone.
+  ```
+- **`compare` with `--fail-on-regression`:** exit 2, with the error of `run` but for `Eval 'facts': `, and the report
+  all the same: `compare: same as saved`.
+
+## 6. Run what your change touches
+
+Steps 1 to 5 check only that evalkit works in general. Now run the behavior your change touches, the way a user
 would reach it: an eval file and an `evalkit` command, with the same `cd`, the same guards and a new `OUT`. The
 steps above do not reach everything. For example, they leave out retries, timeouts, concurrency, tags and subsets,
 CSV data, the other scorers, `ExactMatch` ignoring case and outer spaces, `required` scorers and `weights`, which
@@ -238,7 +322,7 @@ that error in a comparison, a scorer that must always pass, or two runs with dif
 
 ## Report
 
-- Each command, its exit code and what you saw, for steps 1 to 5.
+- Each command, its exit code and what you saw, for steps 1 to 6.
 - Every difference from the expected output. One that the change does not explain is a finding.
 - Never edit the expected output to make it match without saying why. A change that is meant to alter this output
   updates this file in the same PR, and the PR says why. No test compares this file with evalkit's output.
