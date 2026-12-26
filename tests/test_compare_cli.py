@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import sys
 import textwrap
@@ -562,6 +563,85 @@ def test_two_good_evals_each_run_on_their_own_cases(tmp_path, capsys):
     assert (tmp_path / "task-ran").exists()
     ids = {run.parent.name: [r.example.id for r in RunResult.load(run)] for run in (tmp_path / "runs").glob("*/*")}
     assert ids == {"first": ["a"], "second": ["b"]}
+
+
+GOOD_SECOND = f"{CASES}, task, [ExactMatch()]"
+
+
+def write_no_run(folder):
+    """Things that ``--baseline`` can name and that are no saved run, by the reason that evalkit gives."""
+    (folder / "file").write_text("text")
+    for name, run, results in [("half", "{}", None), ("cut", '{"config": ', ""), ("other", "{}", "")]:
+        (folder / name).mkdir()
+        (folder / name / "run.json").write_text(run)
+        if results is not None:
+            (folder / name / "results.jsonl").write_text(results)
+
+
+@pytest.mark.parametrize("name, reason", [
+    ("nowhere", "missing run.json"), ("half", "missing results.jsonl"), ("file", "NotADirectoryError: .*"),
+    ("cut", "JSONDecodeError: .*"), ("other", "KeyError: 'config'")])
+def test_a_baseline_that_is_no_saved_run_exits_2_before_any_task(tmp_path, capsys, name, reason):
+    write_no_run(tmp_path)
+    assert run_two_evals(tmp_path, GOOD_SECOND, "--baseline", str(tmp_path / name)) == 2
+    out, err = capsys.readouterr()
+    assert out == "" and not (tmp_path / "task-ran").exists() and not (tmp_path / "runs").exists()
+    folder = re.escape(str(tmp_path / name))
+    assert re.fullmatch(rf"evalkit: error: Eval 'first': {folder} is not a saved evalkit run \({reason}\)\n", err)
+
+
+def test_an_automatic_baseline_that_does_not_load_stops_the_evals_before_it_too(tmp_path, capsys):
+    assert run_two_evals(tmp_path, GOOD_SECOND) == 0
+    [saved] = (tmp_path / "runs" / "second").iterdir()
+    (saved / "results.jsonl").unlink()
+    (tmp_path / "task-ran").unlink()
+    capsys.readouterr()
+    assert run_two_evals(tmp_path, GOOD_SECOND) == 2
+    out, err = capsys.readouterr()
+    assert out == "" and not (tmp_path / "task-ran").exists()
+    assert err == f"evalkit: error: Eval 'second': {saved} is not a saved evalkit run (missing results.jsonl)\n"
+
+
+def test_the_baseline_is_loaded_before_the_first_task(tmp_path, capsys):
+    path = tmp_path / "evals.py"
+    path.write_text(IMPORTS + textwrap.dedent("""\
+        import shutil
+        from pathlib import Path
+
+        def remove_earlier_runs(x):
+            shutil.rmtree(Path(__file__).with_name("runs") / "tidy")
+            return x
+
+        tidy = Eval("tidy", DS, remove_earlier_runs, [ExactMatch()])
+        """))
+    run = Runner(str, [ExactMatch()], name="tidy").run(Dataset([Example(id="a", input="right", expected="right")]))
+    saved = run.save(tmp_path / "runs" / "tidy")
+    assert main(["run", str(path), "-o", str(tmp_path / "runs"), "-q"]) == 0
+    assert not saved.exists() and f"vs {saved.name}: 0 improved, 0 regressed" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("out, eval_name, reason", [
+    ("file", "first", "Not a directory"), ("taken", "second", "File exists"),
+    ("closed", "first", "Permission denied"), ("closed-eval", "second", "Permission denied")])
+def test_an_out_folder_that_cannot_be_used_exits_2_before_any_task(tmp_path, capsys, out, eval_name, reason):
+    (tmp_path / "file").write_text("text")
+    (tmp_path / "taken").mkdir()
+    (tmp_path / "taken" / "second").write_text("text")
+    (tmp_path / "closed-eval" / "second").mkdir(parents=True)
+    (tmp_path / "closed").mkdir()
+    closed = {"closed": tmp_path / "closed", "closed-eval": tmp_path / "closed-eval" / "second"}
+    for folder, mode in zip(closed.values(), (0, 0o500)):
+        folder.chmod(mode)
+    try:
+        if out in closed and os.access(closed[out], os.W_OK):
+            pytest.skip("this user can write to a folder without write permission, as root can")
+        assert run_two_evals(tmp_path, GOOD_SECOND, "-o", str(tmp_path / out)) == 2
+    finally:
+        for folder in closed.values():
+            folder.chmod(0o700)
+    printed, err = capsys.readouterr()
+    assert printed == "" and not (tmp_path / "task-ran").exists()
+    assert err == (f"evalkit: error: Eval '{eval_name}': can't save runs in {tmp_path / out / eval_name}: {reason}\n")
 
 
 def test_list_goes_on_when_a_dataset_loader_exits(tmp_path, capsys):

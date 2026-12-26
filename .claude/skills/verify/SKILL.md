@@ -6,8 +6,8 @@ description: Runs evalkit from the command line, offline and free, and checks wh
 # Verify evalkit by running it
 
 evalkit runs a task on every case of a dataset, scores each output, saves the run, compares it with the
-previous one, and exits 0 (checks passed), 1 (a check failed) or 2 (usage error). Run steps 1 to 4, which take a
-few seconds, then do step 5.
+previous one, and exits 0 (checks passed), 1 (a check failed) or 2 (usage error). Run steps 1 to 5, which take a
+few seconds, then do step 6.
 
 - In every block, replace `<checkout>` with the full path of the checkout you are testing. Keep the `cd`, even if
   you are already there: Claude Code can put the shell back in the folder the session started in after each call,
@@ -225,9 +225,38 @@ In the report, `primes` fails `correctness` ("Lists 9, which is not prime."), `b
 `completeness`, and those three fail `judge` with `below threshold: ` and the dimension that failed. The "By tag"
 table has `| two-part | 3 | 100.0% | 33.3% | 100.0% | 33.3% |`.
 
-## 5. Run what your change touches
+## 5. A baseline and a folder that can't be used
 
-Steps 1 to 4 check only that evalkit works in general. Now run the behavior your change touches, the way a user
+```sh
+cd "<checkout>" || exit 1
+OUT=$(mktemp -d); echo "OUT=$OUT"
+cat > "$OUT/facts.py" <<'EOF'
+from pathlib import Path
+import evalkit
+from evalkit import Dataset, Eval, ExactMatch, Example
+print("evalkit code:", evalkit.__file__)
+def task(text):
+    with Path(__file__).with_name("calls.txt").open("a") as f:
+        f.write("called\n")
+    return text
+facts = Eval("facts", Dataset([Example("a", "a", "a")]), task, [ExactMatch()])
+EOF
+env -u ANTHROPIC_API_KEY .venv/bin/evalkit run "$OUT/facts.py" -o "$OUT/runs" --baseline "$OUT/nowhere"; echo "exit $?"
+env -u ANTHROPIC_API_KEY .venv/bin/evalkit run "$OUT/facts.py" -o "$OUT/facts.py"; echo "exit $?"
+ls "$OUT"
+```
+
+Each run prints `evalkit code: <path>`, as in step 2.
+
+- **`--baseline` with a folder that does not exist:** exit 2, no summary, only `evalkit: error: Eval 'facts':
+  <OUT>/nowhere is not a saved evalkit run (missing run.json)`.
+- **`-o` with the name of a file:** exit 2, no summary, only `evalkit: error: Eval 'facts': can't save runs in
+  <OUT>/facts.py/facts: Not a directory`.
+- **No task called:** `ls` shows neither `calls.txt`, which the task writes, nor `runs`.
+
+## 6. Run what your change touches
+
+Steps 1 to 5 check only that evalkit works in general. Now run the behavior your change touches, the way a user
 would reach it: an eval file and an `evalkit` command, with the same `cd`, the same guards and a new `OUT`. The
 steps above do not reach everything. For example, they leave out retries, timeouts, concurrency, tags and subsets,
 CSV data, the other scorers, `ExactMatch` ignoring case and outer spaces, `required` scorers and `weights`, which
@@ -238,7 +267,7 @@ that error in a comparison, a scorer that must always pass, or two runs with dif
 
 ## Report
 
-- Each command, its exit code and what you saw, for steps 1 to 5.
+- Each command, its exit code and what you saw, for steps 1 to 6.
 - Every difference from the expected output. One that the change does not explain is a finding.
 - Never edit the expected output to make it match without saying why. A change that is meant to alter this output
   updates this file in the same PR, and the PR says why. No test compares this file with evalkit's output.

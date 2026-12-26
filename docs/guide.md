@@ -163,10 +163,11 @@ Exit codes are ready for CI:
     stderr names the file and the line;
   - a misspelled option of `Eval`, or in `runner_options` or `dataset_options`;
   - a trial count, `--limit` or `--sample` below 1;
+  - a `--baseline` folder that is missing or holds no saved run, or an `--out` folder that can't be written to;
   - a threshold outside 0 to 1, or on an unknown scorer or statistic, such as `"name:median"`.
 
-evalkit loads the cases of every selected eval first. If one eval writes a dataset that another one reads, run
-them with two commands.
+evalkit loads the cases and the baseline of every selected eval first. If one eval writes a dataset that another
+one reads, run them with two commands.
 
 Thresholds apply to pass rates by default; `"name:mean"` (or `--fail-under name:mean=0.8`) applies
 one to the mean, which suits continuous scores. `"name:pass@k"` and `"name:pass^k"` apply one to how

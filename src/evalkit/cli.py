@@ -7,17 +7,19 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import threading
 import traceback
+from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
 
 from . import __version__
 from .compare import Comparison, compare_runs
-from .dataset import DatasetError
+from .dataset import Dataset, DatasetError
 from .report import describe_selection, render_comparison, render_run
-from .runner import DEFAULT_MAX_ERROR_RATE, RunResult
+from .runner import DEFAULT_MAX_ERROR_RATE, Runner, RunResult
 from .scorers import score_names
 from .spec import Eval, SpecError, _CausedSpecError, _user_frames, load_evals
 
@@ -145,7 +147,7 @@ def _latest_run(directory: Path, selection: dict, trials: int) -> Path | None:
     more errors than their error-rate limit (a missing API key, an outage) are
     skipped, so they never become the baseline for the next comparison.
     """
-    if not directory.is_dir():
+    if not os.path.isdir(directory):  # Path.is_dir() raises when a folder above can't be read
         return None
     # Run ids start with a UTC timestamp, so name order is time order.
     for run in sorted((p for p in directory.iterdir() if (p / "run.json").is_file()), reverse=True):
@@ -231,8 +233,21 @@ def _select(evals: list[Eval], names: list[str] | None) -> list[Eval]:
     return [by_name[n] for n in names]
 
 
-def _prepare(ev: Eval, args: argparse.Namespace):
-    """Load and select the cases of one eval and build its runner; return (dataset, selection, runner, progress).
+@dataclass(frozen=True)
+class _Prepared:
+    """One eval, ready to run: everything that can be wrong with its setup is checked."""
+
+    dataset: Dataset
+    selection: dict
+    runner: Runner
+    progress: _Progress
+    folder: Path  # where its runs are saved
+    baseline_dir: Path | None
+    baseline: RunResult | None
+
+
+def _prepare(ev: Eval, args: argparse.Namespace) -> _Prepared:
+    """Load and select the cases of one eval, build its runner and load its baseline.
 
     A mistake in the eval's options shows here, before any task runs.
     """
@@ -240,11 +255,38 @@ def _prepare(ev: Eval, args: argparse.Namespace):
         ds, selection = _select_cases(ev, ev.load_dataset(), args)
         trials = ev.trials if args.trials is None else args.trials
         progress = _Progress(ev.name, len(ds) * trials, not args.quiet)
-        return ds, selection, ev.runner(concurrency=args.concurrency, trials=trials, on_result=progress), progress
+        runner = ev.runner(concurrency=args.concurrency, trials=trials, on_result=progress)
+        folder = Path(args.out) / ev.name
+        baseline_dir = None
+        if not args.no_baseline:
+            baseline_dir = (_latest_run(folder, selection, runner.trials) if args.baseline == "latest"
+                            else Path(args.baseline))
+        baseline = None if baseline_dir is None else _load_baseline(ev, baseline_dir)
+        return _Prepared(ds, selection, runner, progress, folder, baseline_dir, baseline)
     except (KeyboardInterrupt, *_USAGE_ERRORS):
         raise
     except BaseException as e:  # a loader of the user's can call sys.exit()
         raise _CausedSpecError(f"Eval {ev.name!r}", e) from e
+
+
+def _load_baseline(ev: Eval, folder: Path) -> RunResult:
+    try:
+        return RunResult.load(folder)
+    except FileNotFoundError as e:
+        raise SpecError(f"Eval {ev.name!r}: {e}") from None
+    except Exception as e:  # files that evalkit did not write can be wrong in any way
+        raise SpecError(f"Eval {ev.name!r}: {folder} is not a saved evalkit run ({type(e).__name__}: {e})") from None
+
+
+def _make_folder(ev: Eval, folder: Path) -> None:
+    """Make the folder for an eval's runs, so that no run is lost because it can't be saved."""
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        problem = None if os.access(folder, os.W_OK | os.X_OK) else "Permission denied"
+    except OSError as e:
+        problem = e.strerror
+    if problem:
+        raise SpecError(f"Eval {ev.name!r}: can't save runs in {folder}: {problem}")
 
 
 def _cmd_run(args: argparse.Namespace) -> int:
@@ -257,40 +299,36 @@ def _cmd_run(args: argparse.Namespace) -> int:
     for ev in evals:
         ev.check_threshold_keys(extra_thresholds)
     prepared = [_prepare(ev, args) for ev in evals]
+    for ev, ready in zip(evals, prepared):
+        _make_folder(ev, ready.folder)
     failed = False
 
-    for ev, (ds, selection, runner, progress) in zip(evals, prepared):
-        eval_dir = Path(args.out) / ev.name
-        baseline_dir = None
-        if not args.no_baseline:
-            baseline_dir = (_latest_run(eval_dir, selection, runner.trials) if args.baseline == "latest"
-                            else Path(args.baseline))
-
-        result = runner.run(ds)
-        progress.close()
+    for ev, ready in zip(evals, prepared):
+        result = ready.runner.run(ready.dataset)
+        ready.progress.close()
         result.config["eval"] = ev.name
-        if selection:
-            result.config["selection"] = selection
-            print(f"Selection: {describe_selection(selection)} ({len(ds)} cases)")
+        if ready.selection:
+            result.config["selection"] = ready.selection
+            print(f"Selection: {describe_selection(ready.selection)} ({len(ready.dataset)} cases)")
         max_error_rate = ev.max_error_rate if args.max_error_rate is None else args.max_error_rate
         result.config["max_error_rate"] = max_error_rate
         # Saved for later comparisons: a scorer that must always pass has no noise margin.
         result.config["thresholds"] = {**ev.thresholds, **extra_thresholds}
         # Errors first: with too many of them, the score thresholds below say nothing.
         problems = result.health(max_error_rate) + ev.check_thresholds(result, extra_thresholds)
-        run_dir = result.save(eval_dir)
+        run_dir = result.save(ready.folder)
 
         print(result.format_summary())
         for g in result.error_groups()[:3]:
             print(f"  error x{g.count} in {g.source}: {g.message[:150]}")
-        if baseline_dir is not None:
-            comparison = compare_runs(RunResult.load(baseline_dir), result)
+        if ready.baseline is not None:
+            comparison = compare_runs(ready.baseline, result)
             if args.fail_on_regression:
                 problems = [*problems, *_regression_problems(comparison)]
             report = render_comparison(comparison, threshold_problems=problems,
                                        max_error_rate=max_error_rate)
             n_reg, n_imp = len(comparison.regressions), len(comparison.improvements)
-            print(f"vs {baseline_dir.name}: {n_imp} improved, {n_reg} regressed")
+            print(f"vs {ready.baseline_dir.name}: {n_imp} improved, {n_reg} regressed")
             for change in comparison.suite:
                 print(f"  {change} across all cases")
             for d in comparison.scorers.values():
