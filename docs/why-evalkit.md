@@ -116,8 +116,8 @@ shows both values, and goes on with the new run alone. evalkit never picks such 
 passed over, and why.
 
 The exit code tells CI what happened: 0 when every check passed, 1 when a quality check failed, 2 when the run was
-set up wrong. With `--fail-on-regression`, any regression fails the build, and a baseline that is not comparable is a
-setup error.
+set up wrong. With `--fail-on-regression`, any regression fails the build, and naming a baseline that is not comparable
+is a setup error.
 
 ## Three design choices and the failures they prevent
 

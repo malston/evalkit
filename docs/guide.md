@@ -155,10 +155,12 @@ Runs with another judge or another rubric are now **not comparable** with this o
 - The automatic baseline is the newest run whose named facts are equal. The report and the terminal say how many
   runs were passed over, and why:
   `Passed over 2 runs newer than the baseline: judge differs in 1, 1 saved no run facts.`
-- If you pick such a run with `--baseline`, or give it to `evalkit compare`, the report opens with **Not
-  comparable** and both values of each fact, and gives no verdict. The rest of it is about the new run alone, and
-  its other checks still decide the exit code. With `--fail-on-regression` that is a setup error, exit code 2, and
-  `evalkit run` stops before the first task.
+- When no earlier run is left, `--fail-on-regression` has nothing to check: the first run after a change of the judge
+  can exit with 0 even if the answers got worse. Set a minimum too, with `thresholds=` or `--fail-under`.
+- If you pick a run that is not comparable with `--baseline`, or give it to `evalkit compare`, the report opens with
+  **Not comparable** and both values of each fact, and gives no verdict. The rest of it is about the new run alone,
+  and its other checks still decide the exit code. With `--fail-on-regression` that is a setup error, exit code 2,
+  and `evalkit run` stops before the first task.
 
 The prompt is what you want to test, so it is not in `match_facts`. The report only shows that it changed.
 
