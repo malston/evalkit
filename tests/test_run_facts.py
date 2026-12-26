@@ -11,6 +11,7 @@ import pytest
 
 from evalkit import Dataset, Eval, ExactMatch, Example, Runner, RunResult, compare_runs, render_comparison, render_run
 from evalkit.cli import main
+from evalkit.compare import FactChange
 
 # The task and the facts leave a line in a file for each call, so a test can tell what ran, and when.
 EVAL_FILE = '''
@@ -85,7 +86,8 @@ def section(text, heading):
 @pytest.mark.parametrize("given", [
     facts("{'prompt': 'p1', 'empty': ''}"),
     facts("read_facts", "def read_facts():\n    return {'prompt': 'p1', 'empty': ''}"),
-], ids=["mapping", "function"])
+    facts("MappingProxyType({'prompt': 'p1', 'empty': ''})", "from types import MappingProxyType"),
+], ids=["mapping", "function", "read-only mapping"])
 def test_a_run_saves_its_facts(tmp_path, given):
     code, saved = save_as(tmp_path, "r1", given)
     assert code == 0 and config(saved)["run_facts"] == {"prompt": "p1", "empty": ""}
@@ -109,7 +111,7 @@ SETS_UP_IN_RUNNER = """
 class Prepared(Eval):
     def runner(self, **overrides):
         made = super().runner(**overrides)
-        self.prompt = "set up"
+        self.prompt = f"set up for {self.name}"
         log(f"runner {self.name}")
         return made
 
@@ -130,7 +132,7 @@ def test_the_function_is_called_once_per_eval_after_its_runner_and_before_any_ta
     assert lines[4:] == ["task"] * (2 * 4 * 3)
     for name in "pq":
         [saved] = (tmp_path / "runs" / name).iterdir()
-        assert config(saved)["run_facts"] == {"prompt": "set up"}
+        assert config(saved)["run_facts"] == {"prompt": f"set up for {name}"}
 
 
 def test_only_evalkit_run_calls_the_function(tmp_path, capsys):
@@ -281,6 +283,7 @@ def new_run(folder, capsys, *args, **options):
     out = capsys.readouterr().out
     # The report has the same line as the terminal.
     assert passed_over(report(saved)) == passed_over(out)
+    assert all(f"\n\n{line}\n\n" in report(saved) for line in passed_over(out))
     [baseline] = [line for line in out.splitlines() if line.startswith(("vs ", "No previous run"))]
     return baseline, passed_over(out), code
 
@@ -354,6 +357,7 @@ def assert_not_comparable(text, new):
     lines = text.splitlines()
     assert lines[0] == "# Eval comparison: e0" and lines[2].startswith("**Not comparable.** ")
     assert lines[4:8] == [*TABLE, "| `judge` | `large` | `small` |", r"| `rubric` | not saved | `sha\|1` |"]
+    assert "\nSo there is no verdict against the baseline, `r1`. " in text
     assert [words for words in COMPARED if words in text] == []
     own = render_run(RunResult.load(new)).splitlines()[2:]
     assert lines[-len(own):] == own and "| exact_match | 50.0% | 50.0% | 2/4 | 0 |" in own
@@ -403,6 +407,7 @@ def test_a_name_that_neither_run_has_is_not_comparable():
     comparison = compare_runs(*runs)
     assert not comparison.comparable
     assert "| `judge` | not saved | not saved |" in render_comparison(comparison)
+    assert str(FactChange("judge", "", None)) == "judge is '' in the baseline and not saved in the candidate"
 
 
 def test_with_the_flag_a_baseline_that_is_not_comparable_exits_2_before_any_task(tmp_path, capsys, two_judges):
@@ -442,6 +447,17 @@ def test_other_checks_still_fail_a_run_that_is_not_comparable(tmp_path, capsys, 
     text = report(new)
     assert text.index("**Not comparable.**") < text.index("**FAIL.** Checks that failed:") < text.index("## Scores")
     assert f"- {problem}" in text
+
+
+def test_a_run_that_is_not_comparable_keeps_its_own_error_limit(tmp_path, capsys, two_judges):
+    old, _ = two_judges
+    fails_once = "def fail_on_a(text):\n    return text if text != 'a' else {}['a']\ntask = fail_on_a"
+    code, new = save_as(tmp_path, "r3", (judged("small")[0], fails_once),
+                        flags=["--baseline", str(old), "--max-error-rate", "0.5"])
+    capsys.readouterr()
+    assert code == 0 and main(["compare", str(old), str(new)]) == 0
+    for text in (report(new), capsys.readouterr().out):
+        assert "**Not comparable.**" in text and "within the 50% limit" in text and "Don't trust" not in text
 
 
 def test_equal_named_facts_compare_and_show_the_others(tmp_path, capsys, two_judges):

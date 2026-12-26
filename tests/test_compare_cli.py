@@ -602,6 +602,18 @@ def test_an_automatic_baseline_that_does_not_load_stops_the_evals_before_it_too(
     assert err == f"evalkit: error: Eval 'second': {saved} is not a saved evalkit run (missing results.jsonl)\n"
 
 
+def test_no_baseline_compares_with_no_earlier_run(tmp_path, capsys):
+    assert run_two_evals(tmp_path, GOOD_SECOND) == 0
+    capsys.readouterr()
+    # Without the flag, the same command does compare.
+    for flags, compared, heading in (([], 2, "# Eval comparison: "), (["--no-baseline"], 0, "# Eval report: ")):
+        assert run_two_evals(tmp_path, GOOD_SECOND, *flags) == 0
+        lines = capsys.readouterr().out.splitlines()
+        assert sum(line.startswith("vs ") for line in lines) == compared
+        reports = [line.removeprefix("Report: ") for line in lines if line.startswith("Report: ")]
+        assert [Path(path).read_text(encoding="utf-8").startswith(heading) for path in reports] == [True, True]
+
+
 def test_the_baseline_is_loaded_before_the_first_task(tmp_path, capsys):
     path = tmp_path / "evals.py"
     path.write_text(IMPORTS + textwrap.dedent("""\
