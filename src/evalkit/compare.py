@@ -39,12 +39,6 @@ class ScorerDelta:
             return None
         return self.candidate.pass_rate - self.baseline.pass_rate
 
-    @property
-    def mean_delta(self) -> float | None:
-        if self.baseline is None or self.candidate is None:
-            return None
-        return self.candidate.mean - self.baseline.mean
-
 
 @dataclass(frozen=True)
 class PassCount:
