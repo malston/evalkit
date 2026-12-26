@@ -159,13 +159,22 @@ def _problems(problems: list[str] | None) -> list[str]:
 
 def render_run(result: RunResult, *, title: str | None = None,
                threshold_problems: list[str] | None = None,
-               max_error_rate: float = DEFAULT_MAX_ERROR_RATE) -> str:
+               max_error_rate: float = DEFAULT_MAX_ERROR_RATE, passed_over: str = "") -> str:
+    """The report on one run. ``passed_over`` says which earlier runs could not be its baseline."""
     name = title or result.config.get("eval") or result.config.get("task") or result.dataset_name
-    lines = [f"# Eval report: {name}", "", *_problems(threshold_problems),
-             *_error_banner(result, max_error_rate)]
+    lines = [f"# Eval report: {name}", "", *_results(result, threshold_problems, max_error_rate, passed_over)]
+    return "\n".join(lines) + "\n"
+
+
+def _results(result: RunResult, threshold_problems: list[str] | None, max_error_rate: float,
+             passed_over: str) -> list[str]:
+    """Everything that a report says about one run on its own."""
+    lines = [*_problems(threshold_problems), *_error_banner(result, max_error_rate)]
     warnings = _scorer_warnings(result)
     if warnings:
         lines += [*(f"> ⚠ {w}" for w in warnings), ""]
+    if passed_over:
+        lines += [passed_over, ""]
     lines += [*_header(result), "", "## Scores", ""]
     if result.trials > 1:
         lines += [*_trial_scores(result), *_case_table(result)]
@@ -182,7 +191,7 @@ def render_run(result: RunResult, *, title: str | None = None,
             repeated = result.trials > 1
             count = f"{len(failed)} trials" if repeated else f"{len(failed)}"
             lines += ["", f"## Failing `{scorer}` ({count})", "", *_failure_rows(failed, scorer, repeated)]
-    return "\n".join(lines) + "\n"
+    return lines
 
 
 _RATES_MEANING = ("pass@k is the share of cases that passed at least one trial, "
@@ -404,18 +413,28 @@ def _passed(r: RunResult) -> str:
 
 def render_comparison(cmp: Comparison, *, title: str | None = None,
                       threshold_problems: list[str] | None = None,
-                      max_error_rate: float = DEFAULT_MAX_ERROR_RATE) -> str:
+                      max_error_rate: float = DEFAULT_MAX_ERROR_RATE, passed_over: str = "") -> str:
+    """The report on two runs. ``passed_over`` says which newer runs could not be the baseline."""
     b, c = cmp.baseline, cmp.candidate
     unit = "trial" if cmp.repeated else "case"
     b_name = b.config.get("eval") or b.config.get("task") or b.run_id
     c_name = c.config.get("eval") or c.config.get("task") or c.run_id
-    lines = [f"# Eval comparison: {title or c_name}", "", _verdict(cmp, bool(threshold_problems)), "",
+    heading = f"# Eval comparison: {title or c_name}"
+    if not cmp.comparable:
+        lines = [heading, "", "**Not comparable.** These run facts must be equal in both runs, and they are not:", "",
+                 *_fact_table(cmp.unmatched_facts), "",
+                 f"So there is no verdict against the baseline, `{b.run_id}`. The rest is about the candidate alone.",
+                 "", *_results(c, threshold_problems, max_error_rate, passed_over)]
+        return "\n".join(lines) + "\n"
+    lines = [heading, "", _verdict(cmp, bool(threshold_problems)), "",
              *_problems(threshold_problems), *_error_banner(c, max_error_rate)]
     warnings = cmp.warnings() + _scorer_warnings(c)
     for w in warnings:
         lines.append(f"> ⚠ {w}")
     if warnings:
         lines.append("")
+    if passed_over:
+        lines += [passed_over, ""]
     lines += [
         "| | baseline | candidate |", "|---|---|---|",
         f"| eval | {b_name} | {c_name} |",

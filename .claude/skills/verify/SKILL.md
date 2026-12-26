@@ -241,15 +241,26 @@ def task(text):
         f.write("called\n")
     return text
 facts = Eval("facts", Dataset([Example("a", "a", "a")]), task, [ExactMatch()],
-             run_facts=lambda: {"prompt": os.environ["PROMPT"]})
+             run_facts=lambda: {"prompt": os.environ["PROMPT"], "judge": os.environ["JUDGE"]}, match_facts=["judge"])
 EOF
-export PROMPT=p1
+export PROMPT=p1 JUDGE=small
 env -u ANTHROPIC_API_KEY .venv/bin/evalkit run "$OUT/facts.py" -o "$OUT/runs" --baseline "$OUT/nowhere"; echo "exit $?"
 env -u ANTHROPIC_API_KEY .venv/bin/evalkit run "$OUT/facts.py" -o "$OUT/facts.py"; echo "exit $?"
 ls "$OUT"
 env -u ANTHROPIC_API_KEY .venv/bin/evalkit run "$OUT/facts.py" -o "$OUT/runs"; echo "exit $?"
 env -u ANTHROPIC_API_KEY PROMPT=p2 .venv/bin/evalkit run "$OUT/facts.py" -o "$OUT/runs" > "$OUT/changed.txt"; echo "exit $?"
 cat "$OUT/changed.txt" "$(sed -n 's/^Report: //p' "$OUT/changed.txt")"
+A=$(printf '%s\n' "$OUT"/runs/facts/* | head -1)
+env -u ANTHROPIC_API_KEY JUDGE=large .venv/bin/evalkit run "$OUT/facts.py" -o "$OUT/runs"; echo "exit $?"
+env -u ANTHROPIC_API_KEY PROMPT=p2 .venv/bin/evalkit run "$OUT/facts.py" -o "$OUT/runs"; echo "exit $?"
+wc -l < "$OUT/calls.txt"
+env -u ANTHROPIC_API_KEY JUDGE=large .venv/bin/evalkit run "$OUT/facts.py" -o "$OUT/runs" --baseline "$A" --fail-on-regression; echo "exit $?"
+wc -l < "$OUT/calls.txt"
+env -u ANTHROPIC_API_KEY JUDGE=large .venv/bin/evalkit run "$OUT/facts.py" -o "$OUT/runs" --baseline "$A" > "$OUT/other.txt"; echo "exit $?"
+B=$(printf '%s\n' "$OUT"/runs/facts/* | tail -1)
+cat "$OUT/other.txt" "$B/report.md"
+env -u ANTHROPIC_API_KEY .venv/bin/evalkit compare "$A" "$B" --fail-on-regression > "$OUT/compare.md"; echo "exit $?"
+diff "$OUT/compare.md" "$B/report.md" && echo "compare: same as saved"
 ```
 
 Each run prints `evalkit code: <path>`, as in step 2.
@@ -268,6 +279,35 @@ Each run prints `evalkit code: <path>`, as in step 2.
   | fact | baseline | candidate |
   | `prompt` | `p1` | `p2` |
   ```
+- **No comparable run:** the first run with the judge `large` exits 0. It says `No previous run to compare against;
+  this run is now the baseline.` and then `Passed over 2 earlier runs: judge differs in 2.`
+- **A run passed over:** the next run, with the judge `small` again, exits 0. It says `vs <id>: 0 improved, 0
+  regressed`, with the id of the second run, and then `Passed over 1 run newer than the baseline: judge differs.`
+- **Not comparable, with `--fail-on-regression`:** exit 2, no summary, only `evalkit: error: Eval 'facts':
+  --fail-on-regression can't check against <OUT>/runs/facts/<id>, which is not comparable: judge is 'small' in the
+  baseline and 'large' in the candidate`. No task was called: `calls.txt` has 4 lines before it and after it.
+- **Not comparable, without the flag:** exit 0. Where another run says how many cases improved, this one has:
+
+  ```
+  vs <id>: not comparable
+    judge is 'small' in the baseline and 'large' in the candidate
+  ```
+
+  Its report has no verdict and no score differences. After this start come the lines of a report on one run, from
+  `- **Run:**` on:
+
+  ```
+  # Eval comparison: facts
+
+  **Not comparable.** These run facts must be equal in both runs, and they are not:
+
+  | fact | baseline | candidate |
+  | `judge` | `small` | `large` |
+
+  So there is no verdict against the baseline, `<id>`. The rest is about the candidate alone.
+  ```
+- **`compare` with `--fail-on-regression`:** exit 2, with the error of `run` but for `Eval 'facts': `, and the report
+  all the same: `compare: same as saved`.
 
 ## 6. Run what your change touches
 

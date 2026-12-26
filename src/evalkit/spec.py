@@ -79,6 +79,8 @@ class Eval:
     strings to strings, or a function that returns one. ``evalkit run`` calls it once, after
     ``runner()`` and before the first task, and saves the facts with the run. A comparison
     shows the ones that changed. They are saved and shown in full, so keep secrets out.
+    ``match_facts`` name the ones that have to be equal in two runs for a comparison, such
+    as the judge's model: name everything that grades the output.
     """
 
     name: str
@@ -94,6 +96,7 @@ class Eval:
     base_dir: Path | None = None
     trials: int = 1
     run_facts: Mapping[str, str] | Callable[[], Mapping[str, str]] = field(default_factory=dict)
+    match_facts: Sequence[str] = ()
 
     def __post_init__(self) -> None:
         if not _NAME_RE.match(self.name):
@@ -188,8 +191,11 @@ class Eval:
         return problems
 
 
-def _read_facts(ev: Eval) -> dict[str, str]:
-    """The eval's run facts, checked. Not a method: a subclass of ``Eval`` may have one of any name."""
+def _read_facts(ev: Eval) -> dict[str, Any]:
+    """What ``run.json`` saves about the eval's run facts, checked; nothing for an eval without them.
+
+    Not a method: a subclass of ``Eval`` may have one of any name.
+    """
     facts = ev.run_facts
     if callable(facts):
         try:
@@ -206,7 +212,15 @@ def _read_facts(ev: Eval) -> dict[str, str]:
             raise SpecError(f"{expected}, but the key {key!r} is {type(key).__name__}")
         if not isinstance(value, str):
             raise SpecError(f"{expected}, but the value of {key!r} is {type(value).__name__}")
-    return dict(facts)
+    if isinstance(ev.match_facts, str):  # it would be read as a list of its characters
+        raise SpecError(f"Eval {ev.name!r}: match_facts must be a list of names, not a string; "
+                        f"write [{ev.match_facts!r}]")
+    names = list(dict.fromkeys(ev.match_facts))
+    for name in names:
+        if name not in facts:
+            raise SpecError(f"Eval {ev.name!r}: match_facts names {name!r}, which this run's facts lack "
+                            f"(they have: {', '.join(facts) or 'none'})")
+    return {**({"run_facts": dict(facts)} if facts else {}), **({"match_facts": names} if names else {})}
 
 
 def load_evals(ref: str) -> list[Eval]:
