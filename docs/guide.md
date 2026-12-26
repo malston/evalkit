@@ -127,6 +127,18 @@ the same number of [trials](#trials) per case (`--baseline DIR` to pick one, `--
 A run that failed a threshold can be that baseline. A run where every task failed, or with errors above its
 limit, never is, and says so when there is no earlier run to compare with.
 
+### Run facts
+
+An eval can record what shaped a run, its **run facts**. A comparison then shows which of them changed:
+
+```python
+Eval(..., run_facts={"prompt": "v7", "model": MODEL})
+```
+
+`run_facts` takes a mapping of strings to strings, or a function that returns one. `evalkit run` calls the function
+once, before the first task. evalkit saves the values in `run.json` as they are, and never opens a file that one of
+them names. It also prints them in full, so never put a secret in a fact.
+
 ### The report
 
 When there is a baseline, the report opens with a verdict (Better / Worse / Mixed / Within noise / No change),
@@ -135,6 +147,9 @@ now) or **improved**, with inputs, both outputs, and the scorer's reason. Pass r
 that fixes one case and breaks another shows 0.0 pts but is reported as Mixed with both cases listed.
 With `--fail-on-regression`, the report lists the regressions that failed the run under **Checks that
 failed**.
+
+**What changed since the baseline** lists the [run facts](#run-facts) that differ, with both values. Without a
+difference, the report leaves it out.
 
 With more than one trial per case, a change must be larger than chance would explain (see
 [Trials](#trials)). **Within noise** means that some pass counts changed and none by enough to count, and it

@@ -225,12 +225,13 @@ In the report, `primes` fails `correctness` ("Lists 9, which is not prime."), `b
 `completeness`, and those three fail `judge` with `below threshold: ` and the dimension that failed. The "By tag"
 table has `| two-part | 3 | 100.0% | 33.3% | 100.0% | 33.3% |`.
 
-## 5. A baseline and a folder that can't be used
+## 5. Baselines and run facts
 
 ```sh
 cd "<checkout>" || exit 1
 OUT=$(mktemp -d); echo "OUT=$OUT"
 cat > "$OUT/facts.py" <<'EOF'
+import os
 from pathlib import Path
 import evalkit
 from evalkit import Dataset, Eval, ExactMatch, Example
@@ -239,11 +240,16 @@ def task(text):
     with Path(__file__).with_name("calls.txt").open("a") as f:
         f.write("called\n")
     return text
-facts = Eval("facts", Dataset([Example("a", "a", "a")]), task, [ExactMatch()])
+facts = Eval("facts", Dataset([Example("a", "a", "a")]), task, [ExactMatch()],
+             run_facts=lambda: {"prompt": os.environ["PROMPT"]})
 EOF
+export PROMPT=p1
 env -u ANTHROPIC_API_KEY .venv/bin/evalkit run "$OUT/facts.py" -o "$OUT/runs" --baseline "$OUT/nowhere"; echo "exit $?"
 env -u ANTHROPIC_API_KEY .venv/bin/evalkit run "$OUT/facts.py" -o "$OUT/facts.py"; echo "exit $?"
 ls "$OUT"
+env -u ANTHROPIC_API_KEY .venv/bin/evalkit run "$OUT/facts.py" -o "$OUT/runs"; echo "exit $?"
+env -u ANTHROPIC_API_KEY PROMPT=p2 .venv/bin/evalkit run "$OUT/facts.py" -o "$OUT/runs" > "$OUT/changed.txt"; echo "exit $?"
+cat "$OUT/changed.txt" "$(sed -n 's/^Report: //p' "$OUT/changed.txt")"
 ```
 
 Each run prints `evalkit code: <path>`, as in step 2.
@@ -253,6 +259,15 @@ Each run prints `evalkit code: <path>`, as in step 2.
 - **`-o` with the name of a file:** exit 2, no summary, only `evalkit: error: Eval 'facts': can't save runs in
   <OUT>/facts.py/facts: Not a directory`.
 - **No task called:** `ls` shows neither `calls.txt`, which the task writes, nor `runs`.
+- **A fact that changed:** both runs exit 0. The second says `vs <id>: 0 improved, 0 regressed`, and its report has
+  this between the table of the two runs and `## Scores`:
+
+  ```
+  ## What changed since the baseline
+
+  | fact | baseline | candidate |
+  | `prompt` | `p1` | `p2` |
+  ```
 
 ## 6. Run what your change touches
 

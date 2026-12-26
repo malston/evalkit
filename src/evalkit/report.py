@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from .compare import CaseChange, Comparison, CountChange
+from .compare import CaseChange, Comparison, CountChange, FactChange
 from .runner import DEFAULT_MAX_ERROR_RATE, ExampleResult, RunResult
 
 __all__ = ["render_run", "render_comparison", "describe_selection"]
@@ -19,8 +19,8 @@ MAX_CASES = 25
 CELL = 80
 
 
-def _cell(value: Any, width: int = CELL) -> str:
-    """One table cell: compact, single-line, pipe-safe, truncated."""
+def _cell(value: Any, width: int | None = CELL) -> str:
+    """One table cell: compact, single-line, pipe-safe, truncated unless ``width`` is None."""
     if value is None:
         text = ""
     elif isinstance(value, str):
@@ -28,7 +28,7 @@ def _cell(value: Any, width: int = CELL) -> str:
         text = value.replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
     else:
         text = json.dumps(value, ensure_ascii=False, default=str)
-    if len(text) > width:
+    if width is not None and len(text) > width:
         text = text[: width - 1] + "…"
     return "`" + text.replace("|", "\\|").replace("`", "'") + "`" if text else ""
 
@@ -385,6 +385,14 @@ def _why_failed(trials: list[ExampleResult], scorer_names: list[str]) -> str:
     return ", ".join(name for name in (*scorer_names, task_error, low_average) if name in found)
 
 
+def _fact_table(facts: list[FactChange]) -> list[str]:
+    """One row per run fact, with both values in full: two hashes can differ in the last character only."""
+    def value(text: str | None) -> str:
+        return "not saved" if text is None else _cell(text, None) or "empty"
+    return ["| fact | baseline | candidate |", "|---|---|---|",
+            *(f"| {_cell(f.name, None)} | {value(f.baseline)} | {value(f.candidate)} |" for f in facts)]
+
+
 def _moved_intro(moved: str, before: str, after: str) -> str:
     return (f"A scorer {moved} more trials than chance would explain, or any trial if it must always pass. The "
             f"outputs are from the first baseline trial that {before} and the first candidate trial that {after}.")
@@ -419,6 +427,7 @@ def render_comparison(cmp: Comparison, *, title: str | None = None,
         f"| {unit}s with errors | {len(b.errored_cases)} ({b.error_rate:.1%}) | "
         f"{len(c.errored_cases)} ({c.error_rate:.1%}) |",
         f"| duration | {b.duration_s:.1f}s | {c.duration_s:.1f}s |",
+        *(["", "## What changed since the baseline", "", *_fact_table(cmp.changed_facts)] if cmp.changed_facts else []),
         "", "## Scores", "",
         *_comparison_scores(cmp),
     ]

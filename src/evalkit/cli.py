@@ -21,7 +21,7 @@ from .dataset import Dataset, DatasetError
 from .report import describe_selection, render_comparison, render_run
 from .runner import DEFAULT_MAX_ERROR_RATE, Runner, RunResult
 from .scorers import score_names
-from .spec import Eval, SpecError, _CausedSpecError, _user_frames, load_evals
+from .spec import Eval, SpecError, _CausedSpecError, _read_facts, _user_frames, load_evals
 
 EXIT_OK, EXIT_FAIL, EXIT_USAGE = 0, 1, 2
 
@@ -241,13 +241,14 @@ class _Prepared:
     selection: dict
     runner: Runner
     progress: _Progress
+    facts: dict  # what run.json saves about its run facts
     folder: Path  # where its runs are saved
     baseline_dir: Path | None
     baseline: RunResult | None
 
 
 def _prepare(ev: Eval, args: argparse.Namespace) -> _Prepared:
-    """Load and select the cases of one eval, build its runner and load its baseline.
+    """Load and select the cases of one eval, build its runner, read its run facts and load its baseline.
 
     A mistake in the eval's options shows here, before any task runs.
     """
@@ -256,13 +257,15 @@ def _prepare(ev: Eval, args: argparse.Namespace) -> _Prepared:
         trials = ev.trials if args.trials is None else args.trials
         progress = _Progress(ev.name, len(ds) * trials, not args.quiet)
         runner = ev.runner(concurrency=args.concurrency, trials=trials, on_result=progress)
+        run_facts = _read_facts(ev)  # after runner(), in which a subclass of Eval can set up what they say
+        facts = {"run_facts": run_facts} if run_facts else {}
         folder = Path(args.out) / ev.name
         baseline_dir = None
         if not args.no_baseline:
             baseline_dir = (_latest_run(folder, selection, runner.trials) if args.baseline == "latest"
                             else Path(args.baseline))
         baseline = None if baseline_dir is None else _load_baseline(ev, baseline_dir)
-        return _Prepared(ds, selection, runner, progress, folder, baseline_dir, baseline)
+        return _Prepared(ds, selection, runner, progress, facts, folder, baseline_dir, baseline)
     except (KeyboardInterrupt, *_USAGE_ERRORS):
         raise
     except BaseException as e:  # a loader of the user's can call sys.exit()
@@ -306,7 +309,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
     for ev, ready in zip(evals, prepared):
         result = ready.runner.run(ready.dataset)
         ready.progress.close()
-        result.config["eval"] = ev.name
+        result.config.update(eval=ev.name, **ready.facts)
         if ready.selection:
             result.config["selection"] = ready.selection
             print(f"Selection: {describe_selection(ready.selection)} ({len(ready.dataset)} cases)")

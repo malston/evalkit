@@ -10,7 +10,7 @@ import importlib
 import importlib.util
 import re
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import TracebackType
@@ -75,6 +75,10 @@ class Eval:
     are shares of all trials; ``"name:pass@k"`` and ``"name:pass^k"``, also on
     ``"case"``, are the share of cases that pass at least one trial, or every trial.
     ``trials`` is how many times each case runs; ``evalkit run --trials N`` overrides it.
+    ``run_facts`` say what shaped a run, such as the version of a prompt: a flat mapping of
+    strings to strings, or a function that returns one. ``evalkit run`` calls it once, after
+    ``runner()`` and before the first task, and saves the facts with the run. A comparison
+    shows the ones that changed. They are saved and shown in full, so keep secrets out.
     """
 
     name: str
@@ -89,6 +93,7 @@ class Eval:
     description: str = ""
     base_dir: Path | None = None
     trials: int = 1
+    run_facts: Mapping[str, str] | Callable[[], Mapping[str, str]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not _NAME_RE.match(self.name):
@@ -181,6 +186,27 @@ class Eval:
                 problems.append(f"{scorer_name}: pass rate {summary[scorer_name].pass_rate:.1%} "
                                 f"is below the threshold {minimum:.1%}")
         return problems
+
+
+def _read_facts(ev: Eval) -> dict[str, str]:
+    """The eval's run facts, checked. Not a method: a subclass of ``Eval`` may have one of any name."""
+    facts = ev.run_facts
+    if callable(facts):
+        try:
+            facts = facts()
+        except KeyboardInterrupt:
+            raise
+        except BaseException as e:  # the function can call sys.exit()
+            raise _CausedSpecError(f"Eval {ev.name!r}", e) from e
+    expected = f"Eval {ev.name!r}: run_facts must be a mapping of strings to strings"
+    if not isinstance(facts, Mapping):
+        raise SpecError(f"{expected}, got {type(facts).__name__}")
+    for key, value in facts.items():
+        if not isinstance(key, str):
+            raise SpecError(f"{expected}, but the key {key!r} is {type(key).__name__}")
+        if not isinstance(value, str):
+            raise SpecError(f"{expected}, but the value of {key!r} is {type(value).__name__}")
+    return dict(facts)
 
 
 def load_evals(ref: str) -> list[Eval]:

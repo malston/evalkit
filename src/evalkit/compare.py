@@ -20,7 +20,7 @@ from fractions import Fraction
 from .runner import ExampleResult, RunResult, ScorerSummary
 from .trials import change_direction
 
-__all__ = ["CaseChange", "CountChange", "PassCount", "ScorerDelta", "Comparison", "compare_runs"]
+__all__ = ["CaseChange", "CountChange", "FactChange", "PassCount", "ScorerDelta", "Comparison", "compare_runs"]
 
 
 @dataclass(frozen=True)
@@ -99,6 +99,15 @@ class CaseChange:
     counts: tuple[CountChange, ...] = ()  # one per scorer, in the same order
 
 
+@dataclass(frozen=True)
+class FactChange:
+    """One run fact in both runs. None: the run did not save it."""
+
+    name: str
+    baseline: str | None
+    candidate: str | None
+
+
 @dataclass
 class Comparison:
     baseline: RunResult
@@ -128,6 +137,13 @@ class Comparison:
     @property
     def same_dataset(self) -> bool:
         return self.baseline.dataset_fingerprint == self.candidate.dataset_fingerprint
+
+    @property
+    def changed_facts(self) -> list[FactChange]:
+        """The run facts that differ, or that only one of the runs has."""
+        base, cand = (run.config.get("run_facts") or {} for run in (self.baseline, self.candidate))
+        return [FactChange(name, base.get(name), cand.get(name)) for name in {**cand, **base}
+                if base.get(name) != cand.get(name)]
 
     @property
     def n_shared(self) -> int:
