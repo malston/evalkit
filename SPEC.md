@@ -176,7 +176,8 @@ written to, are setup errors of one line, found before any task runs. When all e
 folders.
 
 `evalkit compare` reports on two saved runs, `evalkit report` prints the report on one, and `evalkit list` shows
-the evals in a file with their scorers, cases, tags and subsets.
+the evals in a file with their scorers, cases, tags and subsets. When a folder given to `compare` or `report` is no
+saved run, or can't be read, they print one line that names the folder and the reason, write no report, and exit 2.
 
 ## compare-report
 

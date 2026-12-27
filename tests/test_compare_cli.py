@@ -690,6 +690,111 @@ def test_fatal_task_error_is_exported():
     assert issubclass(FatalTaskError, Exception)
 
 
+# ---- saved runs that evalkit can't read -----------------------------------
+
+def saved_run(folder, name, **options):
+    """A saved run of three cases, as evalkit writes it, with ``name`` as its id."""
+    cases = Dataset([Example(id=c, input="x", expected="x") for c in "abc"])
+    run = Runner(str, [ExactMatch()], name="second", **options).run(cases)
+    run.run_id = name
+    return run.save(folder)
+
+
+def change(saved, file, edit):
+    """Damage a saved run: replace the text of one of its files with what ``edit`` makes of it."""
+    (saved / file).write_text(edit((saved / file).read_text()))
+
+
+def with_parts(text, **parts):
+    return json.dumps({**json.loads(text), **parts})
+
+
+def without_part(text, name):
+    return json.dumps({key: value for key, value in json.loads(text).items() if key != name})
+
+
+def in_last_line(edit):
+    """An edit of the last line only."""
+    def edit_text(text):
+        *lines, last = text.splitlines()
+        return "\n".join([*lines, edit(last)]) + "\n"
+    return edit_text
+
+
+# What is wrong with a saved run: the file, the edit that damages it, and the reason that evalkit gives.
+UNREADABLE = {
+    "run.json is {}": ("run.json", lambda text: "{}", "KeyError: 'config'"),
+    "run.json has no config": ("run.json", lambda text: without_part(text, "config"), "KeyError: 'config'"),
+    "run.json has no dataset": ("run.json", lambda text: without_part(text, "dataset"), "KeyError: 'dataset'"),
+    "run.json is a list": (
+        "run.json", lambda text: "[]", "TypeError: list indices must be integers or slices, not str"),
+    "the config is null": (
+        "run.json", lambda text: with_parts(text, config=None),
+        "AttributeError: 'NoneType' object has no attribute 'get'"),
+    "run.json is cut off": (
+        "run.json", lambda text: text[:16],
+        "JSONDecodeError: Unterminated string starting at: line 2 column 13 (char 14)"),
+    "a result is a list": (
+        "results.jsonl", in_last_line(lambda line: "[]"),
+        "TypeError: list indices must be integers or slices, not str"),
+    "a result has no scores": (
+        "results.jsonl", in_last_line(lambda line: without_part(line, "scores")), "KeyError: 'scores'"),
+    "a result is cut off": (
+        "results.jsonl", in_last_line(lambda line: line[:8]),
+        "JSONDecodeError: Unterminated string starting at: line 1 column 8 (char 7)"),
+}
+
+# The commands that read a saved run by its folder. GOOD is a whole run, and FILE a file to write.
+READERS = pytest.mark.parametrize("command", [
+    "report BAD", "compare BAD GOOD --fail-on-regression", "compare GOOD BAD", "compare GOOD BAD -o FILE"])
+
+
+def check_refused(capsys, tmp_path, command, bad, reason):
+    """``command`` ends with exit code 2 and one line that names the folder ``bad``, and writes no report."""
+    capsys.readouterr()
+    paths = {"BAD": bad, "GOOD": saved_run(tmp_path, "good"), "FILE": tmp_path / "report.md"}
+    assert main([str(paths.get(word, word)) for word in command.split()]) == 2
+    assert capsys.readouterr() == ("", f"evalkit: error: {bad} is not a saved evalkit run ({reason})\n")
+    assert not paths["FILE"].exists()
+
+
+@READERS
+@pytest.mark.parametrize("file, edit, reason", UNREADABLE.values(), ids=UNREADABLE)
+def test_compare_and_report_name_the_folder_that_is_no_saved_run(tmp_path, capsys, command, file, edit, reason):
+    bad = saved_run(tmp_path, "bad")
+    change(bad, file, edit)
+    check_refused(capsys, tmp_path, command, bad, reason)
+
+
+@READERS
+def test_compare_and_report_name_a_folder_without_a_run(tmp_path, capsys, command):
+    (tmp_path / "empty").mkdir()
+    saved_run(tmp_path / "runs", "a-run")
+    for name in ("nowhere", "empty", "runs"):
+        check_refused(capsys, tmp_path, command, tmp_path / name, "missing run.json")
+
+
+@READERS
+def test_compare_and_report_refuse_a_file_in_place_of_a_folder(tmp_path, capsys, command):
+    file = saved_run(tmp_path, "bad") / "run.json"
+    check_refused(capsys, tmp_path, command, file,
+                  f"NotADirectoryError: [Errno 20] Not a directory: '{file / 'run.json'}'")
+
+
+@READERS
+@pytest.mark.parametrize("closed", ["run.json", "."])
+def test_compare_and_report_refuse_a_run_that_they_cannot_open(tmp_path, capsys, command, closed):
+    bad = saved_run(tmp_path, "bad")
+    (bad / closed).chmod(0)
+    try:
+        if os.access(bad / closed, os.R_OK):
+            pytest.skip("this user can read a file without read permission, as root can")
+        check_refused(capsys, tmp_path, command, bad,
+                      f"PermissionError: [Errno 13] Permission denied: '{bad / 'run.json'}'")
+    finally:
+        (bad / closed).chmod(0o700)
+
+
 # ---- numbers shown side by side ------------------------------------------
 
 # From the first run to the second, 3 cases improve and 1 regresses. A wrong answer scores 0.5, so a run's mean is

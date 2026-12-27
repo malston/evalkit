@@ -307,11 +307,19 @@ def _cannot_check(baseline: str, unmatched: list[FactChange]) -> str:
 
 def _load_baseline(ev: Eval, folder: Path) -> RunResult:
     try:
+        return _load_run(folder)
+    except SpecError as e:
+        raise SpecError(f"Eval {ev.name!r}: {e}") from None
+
+
+def _load_run(folder: Path) -> RunResult:
+    """The run saved in ``folder``, or a setup error that names the folder and says why it can't be read."""
+    try:
         return RunResult.load(folder)
     except FileNotFoundError as e:
-        raise SpecError(f"Eval {ev.name!r}: {e}") from None
+        raise SpecError(str(e)) from None
     except Exception as e:  # files that evalkit did not write can be wrong in any way
-        raise SpecError(f"Eval {ev.name!r}: {folder} is not a saved evalkit run ({type(e).__name__}: {e})") from None
+        raise SpecError(f"{folder} is not a saved evalkit run ({type(e).__name__}: {e})") from None
 
 
 def _make_folder(ev: Eval, folder: Path) -> None:
@@ -410,7 +418,7 @@ def _saved_error_limit(run: RunResult) -> float:
 
 
 def _cmd_compare(args: argparse.Namespace) -> int:
-    comparison = compare_runs(RunResult.load(args.baseline), RunResult.load(args.candidate))
+    comparison = compare_runs(_load_run(Path(args.baseline)), _load_run(Path(args.candidate)))
     problems = _regression_problems(comparison) if args.fail_on_regression and comparison.comparable else []
     report = render_comparison(comparison, threshold_problems=problems,
                                max_error_rate=_saved_error_limit(comparison.candidate))
@@ -425,7 +433,7 @@ def _cmd_compare(args: argparse.Namespace) -> int:
 
 
 def _cmd_report(args: argparse.Namespace) -> int:
-    run = RunResult.load(args.run_dir)
+    run = _load_run(Path(args.run_dir))
     print(render_run(run, max_error_rate=_saved_error_limit(run)), end="")
     return EXIT_OK
 
