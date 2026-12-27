@@ -42,6 +42,8 @@ package. For the LLM judge, the examples or development, see [Install](docs/guid
 - [How evalkit works](docs/how-it-works.html): an interactive page that shows what a run does and lets you try the rules.
   GitHub shows only its source code, so download the file, or open it from a clone.
 - [Guide](docs/guide.md): how to use evalkit, from the first run to the reference for each part.
+- [Principles for evals of agent skills](docs/evals-for-agent-skills-principles.md): what to compare a skill with, how
+  to keep a trial clean, and how many cases to run, with sources.
 - [Spec](SPEC.md): exactly what each part does, and what is planned next.
 - [Exercises](exercises/README.md): three hands-on exercises.
 

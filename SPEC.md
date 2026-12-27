@@ -56,8 +56,9 @@ src/evalkit/         the package, one module per part (dataset.py, loaders.py, s
 tests/               pytest suite
 examples/            runnable example evals on made-up data, with offline modes
 exercises/           hands-on exercises: starters, checks and solutions
-docs/                why-evalkit.md (the ideas), guide.md (how to use it) and how-it-works.html (an
-                     interactive page: what a run does and how it is judged)
+docs/                why-evalkit.md (the ideas), guide.md (how to use it), how-it-works.html (an
+                     interactive page: what a run does and how it is judged) and
+                     evals-for-agent-skills-principles.md (rules for testing agent skills)
 runs/                saved runs (gitignored)
 ```
 
