@@ -701,8 +701,10 @@ def saved_run(folder, name, **options):
 
 
 def change(saved, file, edit):
-    """Damage a saved run: replace the text of one of its files with what ``edit`` makes of it."""
-    (saved / file).write_text(edit((saved / file).read_text()))
+    """Damage a saved run: replace the text of one of its files with what ``edit`` makes of it.
+
+    evalkit writes ASCII only, so an edit can add a byte that is not UTF-8."""
+    (saved / file).write_text(edit((saved / file).read_text()), encoding="latin-1")
 
 
 def with_parts(text, **parts):
@@ -827,6 +829,56 @@ def test_a_baseline_with_incomplete_results_exits_2_before_any_task(tmp_path, ca
     problem = f"{saved} is not a saved evalkit run ({reason})"
     check_stopped(capsys, tmp_path, saved, f"Eval 'second': {problem}", "--fail-on-regression")
     check_stopped(capsys, tmp_path, saved, f"Eval 'first': {problem}", "--baseline", str(saved))
+
+
+# What is wrong with the run.json of the newest run, and the reason that evalkit gives.
+DAMAGED = {
+    "cut off": (lambda text: text[:16], "JSONDecodeError: Unterminated string starting at: line 2 column 13 (char 14)"),
+    "empty": (lambda text: "", "JSONDecodeError: Expecting value: line 1 column 1 (char 0)"),
+    "not UTF-8": (lambda text: "\xff", "UnicodeDecodeError: 'utf-8' codec can't decode byte 0xff in position 0: "
+                                       "invalid start byte"),
+    "a list": (lambda text: "[]", "AttributeError: 'list' object has no attribute 'get'"),
+    "the config is null": (lambda text: with_parts(text, config=None),
+                           "AttributeError: 'NoneType' object has no attribute 'get'"),
+    "the summary is null": (lambda text: with_parts(text, summary=None),
+                            "AttributeError: 'NoneType' object has no attribute 'values'"),
+    "a word as max_error_rate": (lambda text: with_parts(text, config={"max_error_rate": "low"}),
+                                 "TypeError: '<=' not supported between instances of 'float' and 'str'"),
+}
+
+
+@pytest.mark.parametrize("edit, reason", DAMAGED.values(), ids=DAMAGED)
+def test_a_damaged_run_json_stops_the_search_for_the_baseline_and_is_named(tmp_path, capsys, edit, reason):
+    saved = saved_run(tmp_path / "runs" / "second", "bad")
+    change(saved, "run.json", edit)
+    check_stopped(capsys, tmp_path, saved, f"Eval 'second': can't read {saved / 'run.json'} ({reason})")
+
+
+def test_a_run_json_without_read_permission_stops_the_search_for_the_baseline(tmp_path, capsys):
+    saved = saved_run(tmp_path / "runs" / "second", "bad")
+    file = saved / "run.json"
+    file.chmod(0)
+    try:
+        if os.access(file, os.R_OK):
+            pytest.skip("this user can read a file without read permission, as root can")
+        check_stopped(capsys, tmp_path, saved, f"Eval 'second': can't read {file} "
+                                               f"(PermissionError: [Errno 13] Permission denied: '{file}')")
+    finally:
+        file.chmod(0o600)
+
+
+def test_a_damaged_run_json_counts_only_while_no_newer_run_can_be_the_baseline(tmp_path, capsys):
+    home = tmp_path / "runs" / "second"
+    change(saved_run(home, "1-damaged"), "run.json", lambda text: "")
+    good = saved_run(home, "2-good")
+    change(saved_run(home, "3-no-cases"), "run.json", lambda text: "{}")
+    assert run_two_evals(tmp_path, GOOD_SECOND) == 0
+    out, err = capsys.readouterr()
+    assert err == "" and "vs 2-good: 0 improved, 0 regressed" in out
+    change(saved_run(home, "4-damaged"), "run.json", lambda text: "")
+    for flags in (["--no-baseline"], ["--baseline", str(good)]):
+        assert run_two_evals(tmp_path, GOOD_SECOND, *flags) == 0
+        assert capsys.readouterr().err == ""
 
 
 @pytest.mark.parametrize("file, edit, reason", INCOMPLETE.values(), ids=INCOMPLETE)

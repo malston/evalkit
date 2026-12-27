@@ -138,7 +138,7 @@ def _parse_thresholds(items: list[str]) -> dict[str, float]:
     return out
 
 
-def _latest_run(directory: Path, selection: dict, trials: int, facts: dict) -> tuple[Path | None, str]:
+def _latest_run(ev: Eval, directory: Path, selection: dict, trials: int, facts: dict) -> tuple[Path | None, str]:
     """The newest saved run in ``directory`` with the same case selection, trials per case and named
     facts in which a task succeeded, and a line on the newer runs that only their facts ruled out.
 
@@ -146,19 +146,22 @@ def _latest_run(directory: Path, selection: dict, trials: int, facts: dict) -> t
     last ``--tag quick`` run, not with a run of every case. Runs with
     more errors than their error-rate limit (a missing API key, an outage) are
     skipped, so they never become the baseline for the next comparison.
+    A ``run.json`` that can't be read is a setup error: that run could be the baseline.
     """
     if not os.path.isdir(directory):  # Path.is_dir() raises when a folder above can't be read
         return None, ""
     passed_over = []
     # Run ids start with a UTC timestamp, so name order is time order.
     for run in sorted((p for p in directory.iterdir() if (p / "run.json").is_file()), reverse=True):
-        meta = json.loads((run / "run.json").read_text())
-        config = meta.get("config", {})
-        if (config.get("selection") or {}) != selection:
-            continue
-        if config.get("trials", 1) != trials:  # runs from before trials ran each case once
-            continue
-        if not _can_be_baseline(meta):
+        try:
+            meta = json.loads((run / "run.json").read_text())
+            config = meta.get("config", {})
+            matches = ((config.get("selection") or {}) == selection
+                       and config.get("trials", 1) == trials  # runs from before trials ran each case once
+                       and _can_be_baseline(meta))
+        except Exception as e:  # files that evalkit did not write can be wrong in any way
+            raise SpecError(f"Eval {ev.name!r}: can't read {run / 'run.json'} ({type(e).__name__}: {e})") from None
+        if not matches:
             continue
         if not unmatched_facts(config, facts):
             return run, _describe_passed_over(passed_over, facts, "run{s} newer than the baseline")
@@ -285,7 +288,7 @@ def _prepare(ev: Eval, args: argparse.Namespace) -> _Prepared:
         folder = Path(args.out) / ev.name
         baseline_dir, passed_over = None, ""
         if not args.no_baseline:
-            baseline_dir, passed_over = (_latest_run(folder, selection, runner.trials, facts)
+            baseline_dir, passed_over = (_latest_run(ev, folder, selection, runner.trials, facts)
                                          if args.baseline == "latest" else (Path(args.baseline), ""))
         baseline = None if baseline_dir is None else _load_baseline(ev, baseline_dir)
         if args.fail_on_regression and baseline is not None:
