@@ -139,7 +139,8 @@ Case verdict: a case passes when its weighted average score meets `case_threshol
 scorer passed; derived scores have weight 0 by default. `RunResult` gives `summary()` (mean, pass rate,
 scorer errors per score name; task failures count as zeros), `failures(scorer=None)`, `by(key)`,
 `by_tag()`, `latency()`, `case_pass_rate`, `case_rule()`, `errored_cases`, `error_rate`, `error_groups()`,
-`health(max_error_rate)`, `save(dir)` (`run.json`, `results.jsonl`) and `load(dir)`.
+`health(max_error_rate)`, `save(dir)` (`run.json`, `results.jsonl`) and `load(dir)`. `load` raises a `ValueError`
+when the number of results is not the one that `run.json` counts, or when a result has no score for one of the scorers.
 
 `failures()` with no scorer returns the results whose verdict failed: average below `case_threshold`, a
 required scorer failed, or the task errored. `failures(name)` is per scorer. `case_rule()` says "weighted average"

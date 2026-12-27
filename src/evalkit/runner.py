@@ -428,7 +428,10 @@ class RunResult:
 
     @classmethod
     def load(cls, directory: str | Path) -> RunResult:
-        """Read a run written by ``save`` back in, for comparison and reporting."""
+        """Read a run written by ``save`` back in, for comparison and reporting.
+
+        A ``ValueError`` says when results or scores are missing, or when there are too many results.
+        """
         d = Path(directory)
         try:
             meta = json.loads((d / "run.json").read_text())
@@ -451,10 +454,19 @@ class RunResult:
                                          row.get("attempts", 1), row.get("error"),
                                          row.get("case_score"), row.get("case_passed"),
                                          row.get("trial", 1)))
-        return cls(results=results, scorer_names=scorer_names,
-                   dataset_name=meta["dataset"]["name"], dataset_fingerprint=meta["dataset"]["fingerprint"],
-                   run_id=meta["run_id"], started_at=meta["started_at"],
-                   duration_s=meta["duration_s"], config=meta.get("config", {}))
+        run = cls(results=results, scorer_names=scorer_names,
+                  dataset_name=meta["dataset"]["name"], dataset_fingerprint=meta["dataset"]["fingerprint"],
+                  run_id=meta["run_id"], started_at=meta["started_at"],
+                  duration_s=meta["duration_s"], config=meta.get("config", {}))
+        # Every line can be whole and the file not: save() can be killed between two lines.
+        for saved in (meta.get("summary") or {}).values():
+            if saved.get("n", len(run)) != len(run):
+                raise ValueError(f"results.jsonl has {len(run)} result(s), but run.json counts {saved['n']}")
+        for r in results:
+            for name in scorer_names:
+                if name not in r.scores:
+                    raise ValueError(f"results.jsonl has no score {name!r} for the case {r.example.id!r}")
+        return run
 
 
 class Runner:

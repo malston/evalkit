@@ -744,6 +744,21 @@ UNREADABLE = {
         "JSONDecodeError: Unterminated string starting at: line 1 column 8 (char 7)"),
 }
 
+# The same for files whose every line can be read, but whose results are not those of the whole run.
+INCOMPLETE = {
+    "no results": (
+        "results.jsonl", lambda text: "", "ValueError: results.jsonl has 0 result(s), but run.json counts 3"),
+    "a result is missing": (
+        "results.jsonl", lambda text: "".join(text.splitlines(True)[:-1]),
+        "ValueError: results.jsonl has 2 result(s), but run.json counts 3"),
+    "a result too many": (
+        "results.jsonl", lambda text: text + text.splitlines(True)[-1],
+        "ValueError: results.jsonl has 4 result(s), but run.json counts 3"),
+    "a score is missing": (
+        "results.jsonl", in_last_line(lambda line: with_parts(line, scores={})),
+        "ValueError: results.jsonl has no score 'exact_match' for the case 'c'"),
+}
+
 # The commands that read a saved run by its folder. GOOD is a whole run, and FILE a file to write.
 READERS = pytest.mark.parametrize("command", [
     "report BAD", "compare BAD GOOD --fail-on-regression", "compare GOOD BAD", "compare GOOD BAD -o FILE"])
@@ -759,7 +774,8 @@ def check_refused(capsys, tmp_path, command, bad, reason):
 
 
 @READERS
-@pytest.mark.parametrize("file, edit, reason", UNREADABLE.values(), ids=UNREADABLE)
+@pytest.mark.parametrize("file, edit, reason", [*UNREADABLE.values(), *INCOMPLETE.values()],
+                         ids=[*UNREADABLE, *INCOMPLETE])
 def test_compare_and_report_name_the_folder_that_is_no_saved_run(tmp_path, capsys, command, file, edit, reason):
     bad = saved_run(tmp_path, "bad")
     change(bad, file, edit)
@@ -793,6 +809,88 @@ def test_compare_and_report_refuse_a_run_that_they_cannot_open(tmp_path, capsys,
                       f"PermissionError: [Errno 13] Permission denied: '{bad / 'run.json'}'")
     finally:
         (bad / closed).chmod(0o700)
+
+
+def check_stopped(capsys, tmp_path, saved, line, *flags):
+    """``evalkit run`` ends with exit code 2 and ``line`` before any task, and makes no folder. ``saved`` is the
+    only run there is, one of the second eval."""
+    assert run_two_evals(tmp_path, GOOD_SECOND, *flags) == 2
+    assert capsys.readouterr() == ("", f"evalkit: error: {line}\n")
+    assert not (tmp_path / "task-ran").exists()
+    assert [*(tmp_path / "runs").iterdir()] == [saved.parent] and [*saved.parent.iterdir()] == [saved]
+
+
+@pytest.mark.parametrize("file, edit, reason", INCOMPLETE.values(), ids=INCOMPLETE)
+def test_a_baseline_with_incomplete_results_exits_2_before_any_task(tmp_path, capsys, file, edit, reason):
+    saved = saved_run(tmp_path / "runs" / "second", "bad")
+    change(saved, file, edit)
+    problem = f"{saved} is not a saved evalkit run ({reason})"
+    check_stopped(capsys, tmp_path, saved, f"Eval 'second': {problem}", "--fail-on-regression")
+    check_stopped(capsys, tmp_path, saved, f"Eval 'first': {problem}", "--baseline", str(saved))
+
+
+@pytest.mark.parametrize("file, edit, reason", INCOMPLETE.values(), ids=INCOMPLETE)
+def test_load_raises_a_plain_value_error_for_incomplete_results(tmp_path, file, edit, reason):
+    saved = saved_run(tmp_path, "bad")
+    change(saved, file, edit)
+    with pytest.raises(ValueError) as exc:
+        RunResult.load(saved)
+    assert type(exc.value) is ValueError and f"ValueError: {exc.value}" == reason
+
+
+def test_load_names_a_score_that_only_the_first_result_lacks(tmp_path):
+    def without_the_second_score(text):
+        first, *others = text.splitlines()
+        row = json.loads(first)
+        del row["scores"]["regex_match"]
+        return "\n".join([json.dumps(row), *others]) + "\n"
+
+    cases = Dataset([Example(id=c, input="x", expected="x") for c in "abc"])
+    saved = Runner(str, [ExactMatch(), RegexMatch("x")]).run(cases).save(tmp_path)
+    change(saved, "results.jsonl", without_the_second_score)
+    with pytest.raises(ValueError) as exc:
+        RunResult.load(saved)
+    assert str(exc.value) == "results.jsonl has no score 'regex_match' for the case 'a'"
+
+
+def test_load_raises_the_error_of_a_part_that_it_cannot_read_first(tmp_path):
+    saved = saved_run(tmp_path, "bad")
+    change(saved, "results.jsonl", lambda text: text[:8])
+    with pytest.raises(json.JSONDecodeError) as exc:
+        RunResult.load(saved)
+    assert exc.value.doc == '{"id": "'
+    change(saved, "results.jsonl", lambda text: "")
+    change(saved, "run.json", lambda text: without_part(text, "duration_s"))
+    with pytest.raises(KeyError, match="duration_s"):
+        RunResult.load(saved)
+
+
+@pytest.mark.parametrize("file, edit", [
+    ("results.jsonl", lambda text: text.replace("\n", "\n\n")),
+    ("run.json", lambda text: without_part(text, "summary")),
+    ("run.json", lambda text: with_parts(text, summary=None)),
+    ("run.json", lambda text: with_parts(text, summary={"exact_match": {}})),
+], ids=["empty lines", "no summary", "the summary is null", "the summary has no n"])
+def test_empty_lines_and_a_run_without_a_summary_still_load(tmp_path, capsys, file, edit):
+    saved = saved_run(tmp_path, "whole")
+    assert main(["report", str(saved)]) == 0
+    before = capsys.readouterr()
+    change(saved, file, edit)
+    assert main(["report", str(saved)]) == 0
+    assert capsys.readouterr() == before
+
+
+def test_a_run_of_no_cases_and_one_with_trials_and_errors_still_load(tmp_path):
+    def task(text):
+        return text + 1 if text == "task error" else text  # a TypeError
+
+    cases = Dataset([Example(id="good", input="x", expected="x"), Example(id="task error", input="task error"),
+                     Example(id="scorer error", input="x")])
+    for dataset, n_results, n_errors in ((Dataset([]), 0, 0), (cases, 9, 6)):
+        run = Runner(task, [ExactMatch()], trials=3).run(dataset)
+        loaded = RunResult.load(run.save(tmp_path))
+        assert (len(loaded), len(loaded.errored_cases)) == (n_results, n_errors)
+        assert loaded.summary() == run.summary()
 
 
 # ---- numbers shown side by side ------------------------------------------
