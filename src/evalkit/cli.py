@@ -138,7 +138,7 @@ def _parse_thresholds(items: list[str]) -> dict[str, float]:
     return out
 
 
-def _latest_run(directory: Path, selection: dict, trials: int, facts: dict) -> tuple[Path | None, str]:
+def _latest_run(ev: Eval, directory: Path, selection: dict, trials: int, facts: dict) -> tuple[Path | None, str]:
     """The newest saved run in ``directory`` with the same case selection, trials per case and named
     facts in which a task succeeded, and a line on the newer runs that only their facts ruled out.
 
@@ -146,19 +146,22 @@ def _latest_run(directory: Path, selection: dict, trials: int, facts: dict) -> t
     last ``--tag quick`` run, not with a run of every case. Runs with
     more errors than their error-rate limit (a missing API key, an outage) are
     skipped, so they never become the baseline for the next comparison.
+    A ``run.json`` that can't be read is a setup error: that run could be the baseline.
     """
     if not os.path.isdir(directory):  # Path.is_dir() raises when a folder above can't be read
         return None, ""
     passed_over = []
     # Run ids start with a UTC timestamp, so name order is time order.
     for run in sorted((p for p in directory.iterdir() if (p / "run.json").is_file()), reverse=True):
-        meta = json.loads((run / "run.json").read_text())
-        config = meta.get("config", {})
-        if (config.get("selection") or {}) != selection:
-            continue
-        if config.get("trials", 1) != trials:  # runs from before trials ran each case once
-            continue
-        if not _can_be_baseline(meta):
+        try:
+            meta = json.loads((run / "run.json").read_text())
+            config = meta.get("config", {})
+            matches = ((config.get("selection") or {}) == selection
+                       and config.get("trials", 1) == trials  # runs from before trials ran each case once
+                       and _can_be_baseline(meta))
+        except Exception as e:  # files that evalkit did not write can be wrong in any way
+            raise SpecError(f"Eval {ev.name!r}: can't read {run / 'run.json'} ({type(e).__name__}: {e})") from None
+        if not matches:
             continue
         if not unmatched_facts(config, facts):
             return run, _describe_passed_over(passed_over, facts, "run{s} newer than the baseline")
@@ -285,7 +288,7 @@ def _prepare(ev: Eval, args: argparse.Namespace) -> _Prepared:
         folder = Path(args.out) / ev.name
         baseline_dir, passed_over = None, ""
         if not args.no_baseline:
-            baseline_dir, passed_over = (_latest_run(folder, selection, runner.trials, facts)
+            baseline_dir, passed_over = (_latest_run(ev, folder, selection, runner.trials, facts)
                                          if args.baseline == "latest" else (Path(args.baseline), ""))
         baseline = None if baseline_dir is None else _load_baseline(ev, baseline_dir)
         if args.fail_on_regression and baseline is not None:
@@ -307,11 +310,19 @@ def _cannot_check(baseline: str, unmatched: list[FactChange]) -> str:
 
 def _load_baseline(ev: Eval, folder: Path) -> RunResult:
     try:
+        return _load_run(folder)
+    except SpecError as e:
+        raise SpecError(f"Eval {ev.name!r}: {e}") from None
+
+
+def _load_run(folder: Path) -> RunResult:
+    """The run saved in ``folder``, or a setup error that names the folder and says why it can't be read."""
+    try:
         return RunResult.load(folder)
     except FileNotFoundError as e:
-        raise SpecError(f"Eval {ev.name!r}: {e}") from None
+        raise SpecError(str(e)) from None
     except Exception as e:  # files that evalkit did not write can be wrong in any way
-        raise SpecError(f"Eval {ev.name!r}: {folder} is not a saved evalkit run ({type(e).__name__}: {e})") from None
+        raise SpecError(f"{folder} is not a saved evalkit run ({type(e).__name__}: {e})") from None
 
 
 def _make_folder(ev: Eval, folder: Path) -> None:
@@ -410,7 +421,7 @@ def _saved_error_limit(run: RunResult) -> float:
 
 
 def _cmd_compare(args: argparse.Namespace) -> int:
-    comparison = compare_runs(RunResult.load(args.baseline), RunResult.load(args.candidate))
+    comparison = compare_runs(_load_run(Path(args.baseline)), _load_run(Path(args.candidate)))
     problems = _regression_problems(comparison) if args.fail_on_regression and comparison.comparable else []
     report = render_comparison(comparison, threshold_problems=problems,
                                max_error_rate=_saved_error_limit(comparison.candidate))
@@ -425,7 +436,7 @@ def _cmd_compare(args: argparse.Namespace) -> int:
 
 
 def _cmd_report(args: argparse.Namespace) -> int:
-    run = RunResult.load(args.run_dir)
+    run = _load_run(Path(args.run_dir))
     print(render_run(run, max_error_rate=_saved_error_limit(run)), end="")
     return EXIT_OK
 

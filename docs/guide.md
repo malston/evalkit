@@ -129,6 +129,10 @@ baseline before the first task runs.
 A run that failed a threshold can be that baseline. A run where every task failed, or with errors above its
 limit, never is, and says so when there is no earlier run to compare with.
 
+When evalkit comes to a damaged run while it looks for the baseline, it stops before the first task, with exit code 2
+and one line that names the run. Either file can be damaged: it can't be read, or `results.jsonl` lacks results. Move
+that run's folder away, or use `--no-baseline`.
+
 ### Run facts
 
 Scores also move when the grading changes. After a change of the judge's model, a comparison with yesterday's run
@@ -219,7 +223,8 @@ Exit codes are ready for CI:
     stderr names the file and the line;
   - a misspelled option of `Eval`, or in `runner_options` or `dataset_options`;
   - a trial count, `--limit` or `--sample` below 1;
-  - a `--baseline` folder that is missing or holds no saved run, or an `--out` folder that can't be written to;
+  - a `--baseline` folder that is missing or holds no saved run, a damaged run that evalkit comes to while it
+    [looks for the baseline](#run-folders-and-baselines), or an `--out` folder that can't be written to;
   - `run_facts` that are not strings, or a name in `match_facts` that they lack;
   - `--fail-on-regression` with a baseline that is [not comparable](#run-facts). `evalkit compare` prints or saves its
     report first;

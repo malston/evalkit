@@ -139,7 +139,8 @@ Case verdict: a case passes when its weighted average score meets `case_threshol
 scorer passed; derived scores have weight 0 by default. `RunResult` gives `summary()` (mean, pass rate,
 scorer errors per score name; task failures count as zeros), `failures(scorer=None)`, `by(key)`,
 `by_tag()`, `latency()`, `case_pass_rate`, `case_rule()`, `errored_cases`, `error_rate`, `error_groups()`,
-`health(max_error_rate)`, `save(dir)` (`run.json`, `results.jsonl`) and `load(dir)`.
+`health(max_error_rate)`, `save(dir)` (`run.json`, `results.jsonl`) and `load(dir)`. `load` raises a `ValueError`
+when the number of results is not the one that `run.json` counts, or when a result has no score for one of the scorers.
 
 `failures()` with no scorer returns the results whose verdict failed: average below `case_threshold`, a
 required scorer failed, or the task errored. `failures(name)` is per scorer. `case_rule()` says "weighted average"
@@ -167,16 +168,16 @@ the file's error as its `__cause__`.
 `evalkit run` loads the cases, builds the runner, and finds and loads the baseline of every selected eval before any
 task runs, so a misspelled option, an unknown tag or a missing dataset file costs nothing. It also means that an
 eval can't read a dataset that an earlier eval in the same command writes, and is not compared with a run that the
-same command saves. An error in this step starts with `Eval 'NAME': `. Two kinds keep their own words: a
-`ValueError` or a `FileNotFoundError` from loading the cases or building the runner, and the error for a damaged
-`run.json` that evalkit reads while it looks for the newest run.
+same command saves. An error in this step starts with `Eval 'NAME': `. One kind keeps its own words: a
+`ValueError` or a `FileNotFoundError` from loading the cases or building the runner.
 
-A baseline folder that is missing or is no saved run, and an `--out` in which the eval's folder can't be made or
-written to, are setup errors of one line, found before any task runs. When all evals are ready, evalkit makes their
-folders.
+A damaged run that evalkit comes to while it looks for the baseline, a baseline folder that is missing or is no saved
+run, and an `--out` in which the eval's folder can't be made or written to, are setup errors of one line, found before
+any task runs. When all evals are ready, evalkit makes their folders.
 
 `evalkit compare` reports on two saved runs, `evalkit report` prints the report on one, and `evalkit list` shows
-the evals in a file with their scorers, cases, tags and subsets.
+the evals in a file with their scorers, cases, tags and subsets. When a folder given to `compare` or `report` is no
+saved run, or can't be read, they print one line that names the folder and the reason, write no report, and exit 2.
 
 ## compare-report
 

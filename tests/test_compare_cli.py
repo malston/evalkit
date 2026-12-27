@@ -690,6 +690,261 @@ def test_fatal_task_error_is_exported():
     assert issubclass(FatalTaskError, Exception)
 
 
+# ---- saved runs that evalkit can't read -----------------------------------
+
+def saved_run(folder, name, **options):
+    """A saved run of three cases, as evalkit writes it, with ``name`` as its id."""
+    cases = Dataset([Example(id=c, input="x", expected="x") for c in "abc"])
+    run = Runner(str, [ExactMatch()], name="second", **options).run(cases)
+    run.run_id = name
+    return run.save(folder)
+
+
+def change(saved, file, edit):
+    """Damage a saved run: replace the text of one of its files with what ``edit`` makes of it.
+
+    evalkit writes ASCII only, so an edit can add a byte that is not UTF-8."""
+    (saved / file).write_text(edit((saved / file).read_text()), encoding="latin-1")
+
+
+def with_parts(text, **parts):
+    return json.dumps({**json.loads(text), **parts})
+
+
+def without_part(text, name):
+    return json.dumps({key: value for key, value in json.loads(text).items() if key != name})
+
+
+def in_last_line(edit):
+    """An edit of the last line only."""
+    def edit_text(text):
+        *lines, last = text.splitlines()
+        return "\n".join([*lines, edit(last)]) + "\n"
+    return edit_text
+
+
+# What is wrong with a saved run: the file, the edit that damages it, and the reason that evalkit gives.
+UNREADABLE = {
+    "run.json is {}": ("run.json", lambda text: "{}", "KeyError: 'config'"),
+    "run.json has no config": ("run.json", lambda text: without_part(text, "config"), "KeyError: 'config'"),
+    "run.json has no dataset": ("run.json", lambda text: without_part(text, "dataset"), "KeyError: 'dataset'"),
+    "run.json is a list": (
+        "run.json", lambda text: "[]", "TypeError: list indices must be integers or slices, not str"),
+    "the config is null": (
+        "run.json", lambda text: with_parts(text, config=None),
+        "AttributeError: 'NoneType' object has no attribute 'get'"),
+    "run.json is cut off": (
+        "run.json", lambda text: text[:16],
+        "JSONDecodeError: Unterminated string starting at: line 2 column 13 (char 14)"),
+    "a result is a list": (
+        "results.jsonl", in_last_line(lambda line: "[]"),
+        "TypeError: list indices must be integers or slices, not str"),
+    "a result has no scores": (
+        "results.jsonl", in_last_line(lambda line: without_part(line, "scores")), "KeyError: 'scores'"),
+    "a result is cut off": (
+        "results.jsonl", in_last_line(lambda line: line[:8]),
+        "JSONDecodeError: Unterminated string starting at: line 1 column 8 (char 7)"),
+}
+
+# The same for files whose every line can be read, but whose results are not those of the whole run.
+INCOMPLETE = {
+    "no results": (
+        "results.jsonl", lambda text: "", "ValueError: results.jsonl has 0 result(s), but run.json counts 3"),
+    "a result is missing": (
+        "results.jsonl", lambda text: "".join(text.splitlines(True)[:-1]),
+        "ValueError: results.jsonl has 2 result(s), but run.json counts 3"),
+    "a result too many": (
+        "results.jsonl", lambda text: text + text.splitlines(True)[-1],
+        "ValueError: results.jsonl has 4 result(s), but run.json counts 3"),
+    "a score is missing": (
+        "results.jsonl", in_last_line(lambda line: with_parts(line, scores={})),
+        "ValueError: results.jsonl has no score 'exact_match' for the case 'c'"),
+}
+
+# The commands that read a saved run by its folder. GOOD is a whole run, and FILE a file to write.
+READERS = pytest.mark.parametrize("command", [
+    "report BAD", "compare BAD GOOD --fail-on-regression", "compare GOOD BAD", "compare GOOD BAD -o FILE"])
+
+
+def check_refused(capsys, tmp_path, command, bad, reason):
+    """``command`` ends with exit code 2 and one line that names the folder ``bad``, and writes no report."""
+    capsys.readouterr()
+    paths = {"BAD": bad, "GOOD": saved_run(tmp_path, "good"), "FILE": tmp_path / "report.md"}
+    assert main([str(paths.get(word, word)) for word in command.split()]) == 2
+    assert capsys.readouterr() == ("", f"evalkit: error: {bad} is not a saved evalkit run ({reason})\n")
+    assert not paths["FILE"].exists()
+
+
+@READERS
+@pytest.mark.parametrize("file, edit, reason", [*UNREADABLE.values(), *INCOMPLETE.values()],
+                         ids=[*UNREADABLE, *INCOMPLETE])
+def test_compare_and_report_name_the_folder_that_is_no_saved_run(tmp_path, capsys, command, file, edit, reason):
+    bad = saved_run(tmp_path, "bad")
+    change(bad, file, edit)
+    check_refused(capsys, tmp_path, command, bad, reason)
+
+
+@READERS
+def test_compare_and_report_name_a_folder_without_a_run(tmp_path, capsys, command):
+    (tmp_path / "empty").mkdir()
+    saved_run(tmp_path / "runs", "a-run")
+    for name in ("nowhere", "empty", "runs"):
+        check_refused(capsys, tmp_path, command, tmp_path / name, "missing run.json")
+
+
+@READERS
+def test_compare_and_report_refuse_a_file_in_place_of_a_folder(tmp_path, capsys, command):
+    file = saved_run(tmp_path, "bad") / "run.json"
+    check_refused(capsys, tmp_path, command, file,
+                  f"NotADirectoryError: [Errno 20] Not a directory: '{file / 'run.json'}'")
+
+
+@READERS
+@pytest.mark.parametrize("closed", ["run.json", "."])
+def test_compare_and_report_refuse_a_run_that_they_cannot_open(tmp_path, capsys, command, closed):
+    bad = saved_run(tmp_path, "bad")
+    (bad / closed).chmod(0)
+    try:
+        if os.access(bad / closed, os.R_OK):
+            pytest.skip("this user can read a file without read permission, as root can")
+        check_refused(capsys, tmp_path, command, bad,
+                      f"PermissionError: [Errno 13] Permission denied: '{bad / 'run.json'}'")
+    finally:
+        (bad / closed).chmod(0o700)
+
+
+def check_stopped(capsys, tmp_path, saved, line, *flags):
+    """``evalkit run`` ends with exit code 2 and ``line`` before any task, and makes no folder. ``saved`` is the
+    only run there is, one of the second eval."""
+    assert run_two_evals(tmp_path, GOOD_SECOND, *flags) == 2
+    assert capsys.readouterr() == ("", f"evalkit: error: {line}\n")
+    assert not (tmp_path / "task-ran").exists()
+    assert [*(tmp_path / "runs").iterdir()] == [saved.parent] and [*saved.parent.iterdir()] == [saved]
+
+
+@pytest.mark.parametrize("file, edit, reason", INCOMPLETE.values(), ids=INCOMPLETE)
+def test_a_baseline_with_incomplete_results_exits_2_before_any_task(tmp_path, capsys, file, edit, reason):
+    saved = saved_run(tmp_path / "runs" / "second", "bad")
+    change(saved, file, edit)
+    problem = f"{saved} is not a saved evalkit run ({reason})"
+    check_stopped(capsys, tmp_path, saved, f"Eval 'second': {problem}", "--fail-on-regression")
+    check_stopped(capsys, tmp_path, saved, f"Eval 'first': {problem}", "--baseline", str(saved))
+
+
+# What is wrong with the run.json of the newest run, and the reason that evalkit gives.
+DAMAGED = {
+    "cut off": (lambda text: text[:16], "JSONDecodeError: Unterminated string starting at: line 2 column 13 (char 14)"),
+    "empty": (lambda text: "", "JSONDecodeError: Expecting value: line 1 column 1 (char 0)"),
+    "not UTF-8": (lambda text: "\xff", "UnicodeDecodeError: 'utf-8' codec can't decode byte 0xff in position 0: "
+                                       "invalid start byte"),
+    "a list": (lambda text: "[]", "AttributeError: 'list' object has no attribute 'get'"),
+    "the config is null": (lambda text: with_parts(text, config=None),
+                           "AttributeError: 'NoneType' object has no attribute 'get'"),
+    "the summary is null": (lambda text: with_parts(text, summary=None),
+                            "AttributeError: 'NoneType' object has no attribute 'values'"),
+    "a word as max_error_rate": (lambda text: with_parts(text, config={"max_error_rate": "low"}),
+                                 "TypeError: '<=' not supported between instances of 'float' and 'str'"),
+}
+
+
+@pytest.mark.parametrize("edit, reason", DAMAGED.values(), ids=DAMAGED)
+def test_a_damaged_run_json_stops_the_search_for_the_baseline_and_is_named(tmp_path, capsys, edit, reason):
+    saved = saved_run(tmp_path / "runs" / "second", "bad")
+    change(saved, "run.json", edit)
+    check_stopped(capsys, tmp_path, saved, f"Eval 'second': can't read {saved / 'run.json'} ({reason})")
+
+
+def test_a_run_json_without_read_permission_stops_the_search_for_the_baseline(tmp_path, capsys):
+    saved = saved_run(tmp_path / "runs" / "second", "bad")
+    file = saved / "run.json"
+    file.chmod(0)
+    try:
+        if os.access(file, os.R_OK):
+            pytest.skip("this user can read a file without read permission, as root can")
+        check_stopped(capsys, tmp_path, saved, f"Eval 'second': can't read {file} "
+                                               f"(PermissionError: [Errno 13] Permission denied: '{file}')")
+    finally:
+        file.chmod(0o600)
+
+
+def test_a_damaged_run_json_counts_only_while_no_newer_run_can_be_the_baseline(tmp_path, capsys):
+    home = tmp_path / "runs" / "second"
+    change(saved_run(home, "1-damaged"), "run.json", lambda text: "")
+    good = saved_run(home, "2-good")
+    change(saved_run(home, "3-no-cases"), "run.json", lambda text: "{}")
+    assert run_two_evals(tmp_path, GOOD_SECOND) == 0
+    out, err = capsys.readouterr()
+    assert err == "" and "vs 2-good: 0 improved, 0 regressed" in out
+    change(saved_run(home, "4-damaged"), "run.json", lambda text: "")
+    for flags in (["--no-baseline"], ["--baseline", str(good)]):
+        assert run_two_evals(tmp_path, GOOD_SECOND, *flags) == 0
+        assert capsys.readouterr().err == ""
+
+
+@pytest.mark.parametrize("file, edit, reason", INCOMPLETE.values(), ids=INCOMPLETE)
+def test_load_raises_a_plain_value_error_for_incomplete_results(tmp_path, file, edit, reason):
+    saved = saved_run(tmp_path, "bad")
+    change(saved, file, edit)
+    with pytest.raises(ValueError) as exc:
+        RunResult.load(saved)
+    assert type(exc.value) is ValueError and f"ValueError: {exc.value}" == reason
+
+
+def test_load_names_a_score_that_only_the_first_result_lacks(tmp_path):
+    def without_the_second_score(text):
+        first, *others = text.splitlines()
+        row = json.loads(first)
+        del row["scores"]["regex_match"]
+        return "\n".join([json.dumps(row), *others]) + "\n"
+
+    cases = Dataset([Example(id=c, input="x", expected="x") for c in "abc"])
+    saved = Runner(str, [ExactMatch(), RegexMatch("x")]).run(cases).save(tmp_path)
+    change(saved, "results.jsonl", without_the_second_score)
+    with pytest.raises(ValueError) as exc:
+        RunResult.load(saved)
+    assert str(exc.value) == "results.jsonl has no score 'regex_match' for the case 'a'"
+
+
+def test_load_raises_the_error_of_a_part_that_it_cannot_read_first(tmp_path):
+    saved = saved_run(tmp_path, "bad")
+    change(saved, "results.jsonl", lambda text: text[:8])
+    with pytest.raises(json.JSONDecodeError) as exc:
+        RunResult.load(saved)
+    assert exc.value.doc == '{"id": "'
+    change(saved, "results.jsonl", lambda text: "")
+    change(saved, "run.json", lambda text: without_part(text, "duration_s"))
+    with pytest.raises(KeyError, match="duration_s"):
+        RunResult.load(saved)
+
+
+@pytest.mark.parametrize("file, edit", [
+    ("results.jsonl", lambda text: text.replace("\n", "\n\n")),
+    ("run.json", lambda text: without_part(text, "summary")),
+    ("run.json", lambda text: with_parts(text, summary=None)),
+    ("run.json", lambda text: with_parts(text, summary={"exact_match": {}})),
+], ids=["empty lines", "no summary", "the summary is null", "the summary has no n"])
+def test_empty_lines_and_a_run_without_a_summary_still_load(tmp_path, capsys, file, edit):
+    saved = saved_run(tmp_path, "whole")
+    assert main(["report", str(saved)]) == 0
+    before = capsys.readouterr()
+    change(saved, file, edit)
+    assert main(["report", str(saved)]) == 0
+    assert capsys.readouterr() == before
+
+
+def test_a_run_of_no_cases_and_one_with_trials_and_errors_still_load(tmp_path):
+    def task(text):
+        return text + 1 if text == "task error" else text  # a TypeError
+
+    cases = Dataset([Example(id="good", input="x", expected="x"), Example(id="task error", input="task error"),
+                     Example(id="scorer error", input="x")])
+    for dataset, n_results, n_errors in ((Dataset([]), 0, 0), (cases, 9, 6)):
+        run = Runner(task, [ExactMatch()], trials=3).run(dataset)
+        loaded = RunResult.load(run.save(tmp_path))
+        assert (len(loaded), len(loaded.errored_cases)) == (n_results, n_errors)
+        assert loaded.summary() == run.summary()
+
+
 # ---- numbers shown side by side ------------------------------------------
 
 # From the first run to the second, 3 cases improve and 1 regresses. A wrong answer scores 0.5, so a run's mean is
