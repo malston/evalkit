@@ -90,7 +90,7 @@ runs/                saved runs (gitignored)
 ids. It does no file I/O. Selection: `tagged(*tags, match="any"|"all")`, `untagged(*tags)`,
 `where(**metadata)`, `filter(fn)`, `[a:b]`, `sample(n, seed=0)`, `shuffle(seed=0)`, `split(fraction, seed=0)`;
 `match` and `seed` are given by name. Summaries: `tag_counts`, `stats()`. `fingerprint` is a SHA-256 over
-the cases, recorded by every run.
+the cases, recorded by every run; the text of a value that JSON refuses (see runner) stands in for it.
 
 ## loaders
 
@@ -155,6 +155,17 @@ required scorer failed, or the task errored. `failures(name)` is per scorer. `ca
 only when the weights set by the user differ across the scores in the average.
 
 A run in which every task failed is unhealthy at any `max_error_rate`, including 1.
+
+`save` writes `results.jsonl`, in dataset order, and then `run.json`. Each file takes the place of an earlier one in
+one step, so a kill leaves the old file or the new one, and never a part of one.
+
+A value that can't be written as JSON and read back is saved as text, its `repr()`, and the trial keeps its scores.
+Examples are a dict with a tuple as a key, a list that holds itself, very deep nesting, and an object whose `str()`
+fails. If `repr()` fails too, the text is a note: `<list that can't be shown as text>`. This holds for the output, the
+input, the reference answer, each metadata value of the case, and the reason, the error and each metadata value of a
+score. `ExampleResult.saved_as_text`, saved with the trial only when it is not empty, names the places: `output`,
+`input`, `expected`, `metadata` or `scores.NAME`. `evalkit run` prints the number of such trials and the places. Reports
+show the same text. An object that `str()` can show, such as a date, is saved as that text and gets no mark.
 
 ## spec-cli
 

@@ -19,7 +19,7 @@ from . import __version__
 from .compare import Comparison, FactChange, compare_runs, unmatched_facts
 from .dataset import Dataset, DatasetError
 from .report import describe_selection, render_comparison, render_run
-from .runner import DEFAULT_MAX_ERROR_RATE, Runner, RunResult
+from .runner import DEFAULT_MAX_ERROR_RATE, Runner, RunResult, replace_file, writable_result
 from .scorers import score_names
 from .spec import Eval, SpecError, _CausedSpecError, _read_facts, _user_frames, load_evals
 
@@ -363,11 +363,16 @@ def _cmd_run(args: argparse.Namespace) -> int:
         result.config["thresholds"] = {**ev.thresholds, **extra_thresholds}
         # Errors first: with too many of them, the score thresholds below say nothing.
         problems = result.health(max_error_rate) + ev.check_thresholds(result, extra_thresholds)
+        result.results = [writable_result(r) for r in result.results]
         run_dir = result.save(ready.folder)
 
         print(result.format_summary())
         for g in result.error_groups()[:3]:
             print(f"  error x{g.count} in {g.source}: {g.message[:150]}")
+        as_text = [r.saved_as_text for r in result.results if r.saved_as_text]
+        if as_text:
+            print(f"{len(as_text)} trial{'s have' if len(as_text) > 1 else ' has'} a value that can't be written as "
+                  f"JSON and was saved as text: {', '.join(dict.fromkeys(p for places in as_text for p in places))}")
         if ready.baseline is not None:
             comparison = compare_runs(ready.baseline, result)
             if args.fail_on_regression:
@@ -395,7 +400,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
                       "No previous run to compare against. This run had too many errors to become the baseline.")
         if ready.passed_over:
             print(ready.passed_over)
-        (run_dir / "report.md").write_text(report, encoding="utf-8")
+        replace_file(run_dir / "report.md", [report])
         print(f"Report: {run_dir / 'report.md'}")
 
         if problems:

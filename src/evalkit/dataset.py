@@ -22,6 +22,35 @@ class DatasetError(ValueError):
     """Raised when a dataset cannot be loaded or fails validation."""
 
 
+def refused_by_json(value: Any, **options: Any) -> bool:
+    """Whether ``value`` can't be written as JSON and read back, also when ``str`` stands in for its objects."""
+    try:
+        json.loads(json.dumps(value, default=str, **options))
+        return False
+    except Exception:  # the text of an object can fail in any way
+        return True
+
+
+def as_text(value: Any) -> str:
+    """The text that is saved for a value that JSON refuses."""
+    try:
+        return repr(value)
+    except Exception:
+        return f"<{type(value).__name__} that can't be shown as text>"
+
+
+def writable(value: Any, **options: Any) -> Any:
+    """``value``, or its text when JSON refuses it."""
+    return as_text(value) if refused_by_json(value, **options) else value
+
+
+def writable_dict(values: Any, **options: Any) -> Any:
+    """``values``, with text only for the keys and the values that JSON refuses."""
+    if not isinstance(values, dict) or not refused_by_json(values, **options):
+        return writable(values, **options)
+    return {k if isinstance(k, str) else as_text(k): writable(v, **options) for k, v in values.items()}
+
+
 @dataclass(frozen=True)
 class Example:
     """One evaluation case.
@@ -223,8 +252,13 @@ class Dataset(Sequence[Example]):
         """SHA-256 over the examples' content, so a run can record exactly what it scored."""
         h = hashlib.sha256()
         for ex in self._examples:
-            h.update(json.dumps(ex.to_dict(), sort_keys=True, default=str).encode())
-            h.update(b"\n")
+            row = ex.to_dict()
+            try:
+                text = json.dumps(row, sort_keys=True, default=str)
+            except Exception:  # see refused_by_json
+                row = {name: writable_dict(value, sort_keys=True) for name, value in row.items()}
+                text = json.dumps(row, sort_keys=True, default=str)
+            h.update(text.encode() + b"\n")
         return h.hexdigest()
 
 

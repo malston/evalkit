@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
+import os
 import re
 import statistics
 import time
@@ -25,12 +26,12 @@ import traceback
 import uuid
 from collections import Counter
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .dataset import Dataset, Example
+from .dataset import Dataset, Example, refused_by_json, writable, writable_dict
 from .scorers import Score, Scorer, score_names
 from .trials import pass_at_k, pass_hat_k
 
@@ -78,6 +79,8 @@ class ExampleResult:
     case_score: float | None = None
     case_passed: bool | None = None
     trial: int = 1  # 1 to the run's number of trials
+    # Where text was saved for a value that JSON refuses: output, input, expected, metadata or scores.NAME.
+    saved_as_text: tuple[str, ...] = ()
 
     @property
     def passed(self) -> bool:
@@ -103,6 +106,7 @@ class ExampleResult:
             "case_score": None if self.case_score is None else round(self.case_score, 6),
             "case_passed": self.case_passed,
             "scores": {name: s.to_dict() for name, s in self.scores.items()},
+            **({"saved_as_text": list(self.saved_as_text)} if self.saved_as_text else {}),
         }
 
 
@@ -417,13 +421,14 @@ class RunResult:
         }
 
     def save(self, directory: str | Path) -> Path:
-        """Write ``run.json`` (metadata + summary) and ``results.jsonl`` under ``directory/run_id``."""
+        """Write ``results.jsonl`` and then ``run.json`` (metadata + summary) under ``directory/run_id``.
+
+        Each file takes the place of an earlier one in one step. A value that JSON refuses is saved as text.
+        """
         out = Path(directory) / self.run_id
         out.mkdir(parents=True, exist_ok=True)
-        (out / "run.json").write_text(json.dumps(self.to_dict(), indent=2, default=str))
-        with (out / "results.jsonl").open("w", encoding="utf-8") as f:
-            for r in self.results:
-                f.write(json.dumps(r.to_dict(), default=str) + "\n")
+        replace_file(out / "results.jsonl", (result_line(r) for r in self.results))
+        replace_file(out / "run.json", [json.dumps(self.to_dict(), indent=2, default=str)])
         return out
 
     @classmethod
@@ -453,7 +458,7 @@ class RunResult:
             results.append(ExampleResult(ex, row.get("output"), scores, row.get("latency_s", 0.0),
                                          row.get("attempts", 1), row.get("error"),
                                          row.get("case_score"), row.get("case_passed"),
-                                         row.get("trial", 1)))
+                                         row.get("trial", 1), tuple(row.get("saved_as_text", ()))))
         run = cls(results=results, scorer_names=scorer_names,
                   dataset_name=meta["dataset"]["name"], dataset_fingerprint=meta["dataset"]["fingerprint"],
                   run_id=meta["run_id"], started_at=meta["started_at"],
@@ -668,6 +673,37 @@ class Runner:
             return _normalize_scores(result, names)
         except Exception as e:
             return [Score.failed(n, f"scorer error: {type(e).__name__}: {e}") for n in names]
+
+
+def writable_result(r: ExampleResult) -> ExampleResult:
+    """``r``, or a marked copy with text for each value that JSON refuses."""
+    if not refused_by_json(r.to_dict()):
+        return r
+    ex, metadata = r.example, dict(r.example.metadata)
+    parts = {"output": r.output, "input": ex.input, "expected": ex.expected, "metadata": metadata,
+             **{f"scores.{name}": s.to_dict() for name, s in r.scores.items()}}
+    return replace(
+        r, output=writable(r.output),
+        example=Example(ex.id, writable(ex.input), writable(ex.expected), writable_dict(metadata), ex.tags),
+        scores={name: replace(s, reason=writable(s.reason), metadata=writable_dict(s.metadata),
+                              error=writable(s.error)) for name, s in r.scores.items()},
+        saved_as_text=(*r.saved_as_text, *(name for name, value in parts.items() if refused_by_json(value))))
+
+
+def result_line(r: ExampleResult) -> str:
+    """The line of ``results.jsonl`` for one trial."""
+    return json.dumps(writable_result(r).to_dict(), default=str) + "\n"
+
+
+def replace_file(path: Path, parts: Iterable[str]) -> None:
+    """Write a file so that a reader, or a kill at any moment, finds the old text or the new one, never a part."""
+    new = path.with_name(path.name + ".tmp")
+    try:
+        with new.open("w", encoding="utf-8") as f:
+            f.writelines(parts)
+        os.replace(new, path)
+    finally:
+        new.unlink(missing_ok=True)
 
 
 def _error_shape(message: str) -> str:

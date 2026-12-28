@@ -328,6 +328,10 @@ average of the samples that worked, and the case still counts as errored (see
 (`runner_options={"retries": 2}`) absorb most transient failures; raise `FatalTaskError` for ones
 that retrying can't fix.
 
+An answer that can't be written as JSON, such as a dict with a tuple as a key, does not cost you the trial either.
+evalkit saves it as text, keeps the scores that it got, and prints how many trials this concerns. Such a trial has
+`saved_as_text` in `results.jsonl`, with the places: `output`, `input`, `expected`, `metadata` or `scores.NAME`.
+
 In a large dataset, a few errors hardly move the scores. Many of them usually share one cause, such as an
 expired key or a bug in the task, and then the scores describe that cause and not your system. So:
 

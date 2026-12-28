@@ -11,6 +11,7 @@ import json
 from typing import Any
 
 from .compare import CaseChange, Comparison, CountChange, FactChange
+from .dataset import writable
 from .runner import DEFAULT_MAX_ERROR_RATE, ExampleResult, RunResult
 
 __all__ = ["render_run", "render_comparison", "describe_selection"]
@@ -21,6 +22,7 @@ CELL = 80
 
 def _cell(value: Any, width: int | None = CELL) -> str:
     """One table cell: compact, single-line, pipe-safe, truncated unless ``width`` is None."""
+    value = writable(value)  # the text that results.jsonl has for it
     if value is None:
         text = ""
     elif isinstance(value, str):
