@@ -146,6 +146,9 @@ class RunResult:
 
     ``len(result)`` and every rate over ``results`` count trials, which are the cases when each
     ran once.
+
+    A run that was interrupted, or that still goes on, is ``incomplete``: ``results`` has only the trials that
+    finished, ``planned_trials`` says how many there were to be, and ``duration_s`` is None.
     """
 
     results: list[ExampleResult]
@@ -154,8 +157,9 @@ class RunResult:
     dataset_fingerprint: str
     run_id: str
     started_at: str
-    duration_s: float
+    duration_s: float | None
     config: dict[str, Any] = field(default_factory=dict)
+    planned_trials: int | None = None  # None for a whole run
 
     def __len__(self) -> int:
         return len(self.results)
@@ -163,10 +167,14 @@ class RunResult:
     def __iter__(self):
         return iter(self.results)
 
+    @property
+    def incomplete(self) -> bool:
+        return self.planned_trials is not None
+
     # ---- trials ------------------------------------------------------
 
     # Counted from the results: by() and by_tag() build runs with no config, and a run saved
-    # before trials has no trial count in its config.
+    # before trials has no trial count in its config. An incomplete run always has one.
 
     def passes_by_case(self, scorer: str | None = None) -> dict[str, tuple[int, int]]:
         """(trials passed, trials run) per example id, in dataset order: for the case verdict,
@@ -199,7 +207,9 @@ class RunResult:
 
     @property
     def trials(self) -> int:
-        """How many times each case ran."""
+        """How many times each case ran, or was to run in an incomplete run."""
+        if self.incomplete:
+            return self.config["trials"]
         return max(Counter(r.example.id for r in self.results).values(), default=1)
 
     @property
@@ -369,7 +379,7 @@ class RunResult:
     def format_summary(self) -> str:
         """A plain-text table of the summary, for terminals and logs."""
         rows = self.summary()
-        repeated = self.trials > 1
+        repeated = self.trials > 1 and not self.incomplete  # pass@k and pass^k need every trial
         verdict = "case verdict"
         width = max([len("scorer"), *(len(n) for n in rows), *([len(verdict)] if repeated else [])])
 
@@ -380,11 +390,13 @@ class RunResult:
             return f"{r.pass_at_k:>6.1%} | {r.pass_hat_k:>6.1%} | "
 
         size = f"{self.n_cases} cases, {self.trials} trials each" if repeated else f"{len(self)} examples"
-        n_err = f"{len(self.errored_cases)}{' trials' if repeated else ''}"
+        size = (f"incomplete: {len(self)} of {self.planned_trials} trials finished" if self.incomplete
+                else f"{size}, {self.duration_s:.1f}s")
+        n_err = f"{len(self.errored_cases)}{' trials' if self.trials > 1 else ''}"
         k_columns = f"{'pass@k':>6} | {'pass^k':>6} | " if repeated else ""
         lines = [
             f"Run {self.run_id} on {self.dataset_name!r} ({size}, "
-            f"{self.duration_s:.1f}s, {n_err} with errors ({self.error_rate:.1%}), "
+            f"{n_err} with errors ({self.error_rate:.1%}), "
             f"{len(self.errors)} task errors)",
             f"{'scorer':<{width}} | {'mean':>6} | {'pass':>6} | {k_columns}{'passed':>9} | errors",
             "-" * (width + 38 + len(k_columns)),
@@ -406,6 +418,15 @@ class RunResult:
         return "\n".join(lines)
 
     def to_dict(self) -> dict[str, Any]:
+        if self.incomplete:  # no duration and no totals, so an older evalkit does not take it for a whole run
+            return {
+                "run_id": self.run_id,
+                "started_at": self.started_at,
+                "dataset": {"name": self.dataset_name, "fingerprint": self.dataset_fingerprint},
+                "config": self.config,
+                "incomplete": True,
+                "planned_trials": self.planned_trials,
+            }
         return {
             "run_id": self.run_id,
             "started_at": self.started_at,
@@ -432,23 +453,37 @@ class RunResult:
         return out
 
     @classmethod
-    def load(cls, directory: str | Path) -> RunResult:
-        """Read a run written by ``save`` back in, for comparison and reporting.
+    def load(cls, directory: str | Path, *, allow_incomplete: bool = False) -> RunResult:
+        """Read a run written by ``save`` or ``evalkit run`` back in, for comparison and reporting.
 
-        A ``ValueError`` says when results or scores are missing, or when there are too many results.
+        A ``ValueError`` says when results or scores are missing, or when there are too many results. It also
+        refuses a run that has not finished: ``allow_incomplete=True`` gives the trials of it that did.
         """
         d = Path(directory)
+        incomplete = False
         try:
             meta = json.loads((d / "run.json").read_text())
-            lines = (d / "results.jsonl").read_text(encoding="utf-8").splitlines()
+            incomplete = isinstance(meta, dict) and bool(meta.get("incomplete"))
+            if incomplete and not allow_incomplete:
+                raise ValueError(f"{d} is an incomplete run; RunResult.load(folder, allow_incomplete=True) gives its "
+                                 "finished trials")
+            text = (d / "results.jsonl").read_text(encoding="utf-8")
         except FileNotFoundError as e:
-            raise FileNotFoundError(f"{d} is not a saved evalkit run (missing {Path(e.filename).name})") from None
+            if not incomplete:
+                raise FileNotFoundError(f"{d} is not a saved evalkit run (missing {Path(e.filename).name})") from None
+            text = ""  # stopped before the first trial
         scorer_names = list(meta["config"].get("scorers") or meta["summary"].keys())
         results = []
-        for line in lines:
+        lines = text.splitlines()
+        for i, line in enumerate(lines, 1):
             if not line.strip():
                 continue
-            row = json.loads(line)
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError:
+                if incomplete and i == len(lines) and not text.endswith("\n"):
+                    break  # stopped in the middle of this line
+                raise
             ex = Example(id=row["id"], input=row["input"], expected=row.get("expected"),
                          metadata=row.get("metadata") or {}, tags=row.get("tags") or ())
             scores = {name: Score(name=name, value=s["value"], passed=s["passed"],
@@ -462,7 +497,10 @@ class RunResult:
         run = cls(results=results, scorer_names=scorer_names,
                   dataset_name=meta["dataset"]["name"], dataset_fingerprint=meta["dataset"]["fingerprint"],
                   run_id=meta["run_id"], started_at=meta["started_at"],
-                  duration_s=meta["duration_s"], config=meta.get("config", {}))
+                  duration_s=None if incomplete else meta["duration_s"], config=meta.get("config", {}),
+                  planned_trials=meta["planned_trials"] if incomplete else None)
+        if incomplete and len(run) > run.planned_trials:
+            raise ValueError(f"results.jsonl has {len(run)} result(s), but run.json plans {run.planned_trials}")
         # Every line can be whole and the file not: save() can be killed between two lines.
         for saved in (meta.get("summary") or {}).values():
             if saved.get("n", len(run)) != len(run):
@@ -549,6 +587,9 @@ class Runner:
             raise ValueError("weights must be >= 0 and at least one must be positive")
         self._task_is_async = inspect.iscoroutinefunction(task) or inspect.iscoroutinefunction(
             getattr(task, "__call__", None))
+        # For evalkit run: called with the result so far, still without trials, before the first task.
+        self._on_start: Callable[[RunResult], None] | None = None
+        self._stopped = False  # after Ctrl-C: a task can catch its cancellation and go on
 
     # ---- public API --------------------------------------------------
 
@@ -563,7 +604,29 @@ class Runner:
     async def arun(self, dataset: Dataset | Iterable[Example]) -> RunResult:
         if not isinstance(dataset, Dataset):
             dataset = Dataset(dataset)
-        started_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        run = RunResult(
+            results=[],
+            scorer_names=list(self.score_names),
+            dataset_name=dataset.name,
+            dataset_fingerprint=dataset.fingerprint,
+            run_id=_new_run_id(),
+            started_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            duration_s=None,
+            config={
+                "task": self.name,
+                "scorers": list(self.score_names),
+                "concurrency": self.concurrency,
+                "timeout_s": self.timeout_s,
+                "retries": self.retries,
+                "trials": self.trials,
+                "case_threshold": self.case_threshold,
+                "required": list(self.required),
+                "weights": self.weights,
+            },
+            planned_trials=len(dataset) * self.trials,
+        )
+        if self._on_start:
+            self._on_start(run)
         t0 = time.perf_counter()
         sem = asyncio.Semaphore(self.concurrency)
 
@@ -579,26 +642,8 @@ class Runner:
 
         results = await asyncio.gather(*(one(ex, trial) for ex in dataset
                                          for trial in range(1, self.trials + 1)))
-        return RunResult(
-            results=list(results),
-            scorer_names=list(self.score_names),
-            dataset_name=dataset.name,
-            dataset_fingerprint=dataset.fingerprint,
-            run_id=_new_run_id(),
-            started_at=started_at,
-            duration_s=time.perf_counter() - t0,
-            config={
-                "task": self.name,
-                "scorers": list(self.score_names),
-                "concurrency": self.concurrency,
-                "timeout_s": self.timeout_s,
-                "retries": self.retries,
-                "trials": self.trials,
-                "case_threshold": self.case_threshold,
-                "required": list(self.required),
-                "weights": self.weights,
-            },
-        )
+        run.results, run.duration_s, run.planned_trials = list(results), time.perf_counter() - t0, None
+        return run
 
     # ---- internals ---------------------------------------------------
 
@@ -637,9 +682,11 @@ class Runner:
             except Exception as e:
                 error = f"{type(e).__name__}: {e}"
                 retryable = isinstance(e, self.retry_on)
-            if not retryable or attempts > self.retries:
+            if self._stopped or not retryable or attempts > self.retries:
                 break
             await asyncio.sleep(self.backoff_s * 2 ** (attempts - 1))
+        if self._stopped:
+            raise asyncio.CancelledError
         latency = time.perf_counter() - t0
 
         if error is not None:

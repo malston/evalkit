@@ -66,15 +66,18 @@ def describe_selection(selection: dict) -> str:
 
 
 def _size(r: RunResult) -> str:
+    if r.incomplete:
+        return f"{len(r)} of {r.planned_trials} trials"
     return f"{r.n_cases} cases, {r.trials} trials each ({len(r)} trials)" if r.trials > 1 else f"{len(r)} cases"
 
 
 def _header(r: RunResult) -> list[str]:
     lat = r.latency()
     lat_text = f", p50 {lat['p50']:.2f}s, p95 {lat['p95']:.2f}s" if lat else ""
+    duration = "" if r.incomplete else f", {r.duration_s:.1f}s"
     selection = r.config.get("selection")
     return [
-        f"- **Run:** `{r.run_id}` ({r.started_at}, {r.duration_s:.1f}s{lat_text})",
+        f"- **Run:** `{r.run_id}` ({r.started_at}{duration}{lat_text})",
         f"- **Dataset:** {r.dataset_name}, {_size(r)}, fingerprint `{r.dataset_fingerprint[:12]}`",
         *([f"- **Selection:** {describe_selection(selection)}"] if selection else []),
         f"- **{r.unit.capitalize()}s passed:** {_passed(r)}, rule: {r.case_rule()}",
@@ -171,20 +174,23 @@ def render_run(result: RunResult, *, title: str | None = None,
 def _results(result: RunResult, threshold_problems: list[str] | None, max_error_rate: float,
              passed_over: str) -> list[str]:
     """Everything that a report says about one run on its own."""
-    lines = [*_problems(threshold_problems), *_error_banner(result, max_error_rate)]
+    lines = [f"**Incomplete: {len(result)} of {result.planned_trials} trials finished.**", ""] if result.incomplete else []
+    lines += [*_problems(threshold_problems), *_error_banner(result, max_error_rate)]
     warnings = _scorer_warnings(result)
     if warnings:
         lines += [*(f"> ⚠ {w}" for w in warnings), ""]
     if passed_over:
         lines += [passed_over, ""]
     lines += [*_header(result), "", "## Scores", ""]
-    if result.trials > 1:
-        lines += [*_trial_scores(result), *_case_table(result)]
+    if result.trials > 1 and not result.incomplete:  # pass@k and pass^k need every trial
+        lines += _trial_scores(result)
     else:
         lines += ["| scorer | pass rate | mean | passed | scorer errors |", "|---|---:|---:|---:|---:|"]
         for s in result.summary().values():
             lines.append(f"| {s.name} | {_pct(s.pass_rate)} | {_pct(s.mean)} | "
                          f"{s.n_passed}/{s.n} | {s.n_scorer_errors} |")
+    if result.trials > 1:
+        lines += _case_table(result)
     lines += _tag_table(result)
     lines += _error_section(result)
     for scorer in result.scorer_names:

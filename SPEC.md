@@ -48,6 +48,8 @@ Exit codes are the contract with CI and do not change meaning:
 - `2`: a setup or usage error, such as bad arguments or a bad eval file. CI must not read it as a quality
   failure.
 
+After Ctrl-C evalkit ends by that signal (SIGINT), which a shell reads as `130`, and a shell script around it stops too.
+
 ## Project structure
 
 ```
@@ -147,8 +149,9 @@ Case verdict: a case passes when its weighted average score meets `case_threshol
 scorer passed; derived scores have weight 0 by default. `RunResult` gives `summary()` (mean, pass rate,
 scorer errors per score name; task failures count as zeros), `failures(scorer=None)`, `by(key)`,
 `by_tag()`, `latency()`, `case_pass_rate`, `case_rule()`, `errored_cases`, `error_rate`, `error_groups()`,
-`health(max_error_rate)`, `save(dir)` (`run.json`, `results.jsonl`) and `load(dir)`. `load` raises a `ValueError`
-when the number of results is not the one that `run.json` counts, or when a result has no score for one of the scorers.
+`health(max_error_rate)`, `save(dir)` (`run.json`, `results.jsonl`) and `load(dir, allow_incomplete=False)`. `load`
+raises a `ValueError` when the number of results is not the one that `run.json` counts, or when a result has no score for
+one of the scorers.
 
 `failures()` with no scorer returns the results whose verdict failed: average below `case_threshold`, a
 required scorer failed, or the task errored. `failures(name)` is per scorer. `case_rule()` says "weighted average"
@@ -158,6 +161,13 @@ A run in which every task failed is unhealthy at any `max_error_rate`, including
 
 `save` writes `results.jsonl`, in dataset order, and then `run.json`. Each file takes the place of an earlier one in
 one step, so a kill leaves the old file or the new one, and never a part of one.
+
+A run is incomplete while `evalkit run` still works on it, and when it was interrupted (see spec-cli). Its `run.json` has
+`"incomplete": true` and `"planned_trials": N`, no duration and no totals. `load` refuses such a run with a `ValueError`.
+With `allow_incomplete=True` it gives the finished trials: `RunResult.incomplete` is true, `planned_trials` is N,
+`duration_s` is None and `trials` is the planned number per case. A last line of `results.jsonl` that was cut off is left
+out. Any other damage, such as a broken line in the middle or more results than planned, raises as in a whole run. In a
+whole run `incomplete` is false and `planned_trials` is None. An incomplete result that is saved again stays incomplete.
 
 A value that can't be written as JSON and read back is saved as text, its `repr()`, and the trial keeps its scores.
 Examples are a dict with a tuple as a key, a list that holds itself, very deep nesting, and an object whose `str()`
@@ -194,15 +204,35 @@ A damaged run that evalkit comes to while it looks for the baseline, a baseline 
 run, and an `--out` in which the eval's folder can't be made or written to, are setup errors of one line, found before
 any task runs. When all evals are ready, evalkit makes their folders.
 
+`evalkit run` saves each trial as soon as it is graded:
+- Before the first task of an eval, its run folder gets a `run.json` that marks the run as incomplete (see runner). When
+  that can't be written, it is a setup error, and no task of that eval is called. The run id has the time of the start.
+- Each graded trial adds one line to `results.jsonl`. When that fails, as on a full disk, evalkit says so once and goes
+  on. No line is written after half a line, so only the end of the file can ever be cut off.
+- At the end, the files are those of `save`, `results.jsonl` in dataset order, without the two marks. Then comes
+  `report.md`.
+- After Ctrl-C no trial starts, is scored or is tried again. Trials that still run are lost. Python can't stop a thread,
+  so evalkit waits for sync tasks and says so. evalkit then writes `report.md` for the finished trials, and one line on
+  stderr says how many trials are saved, and where. After a second Ctrl-C both come at once, but the process still ends
+  only when the running sync tasks do. Thresholds and the baseline are not checked. Evals of the same command that had
+  ended stay whole, and those that had not started have no run folder.
+- After a kill, the lines that were written stay.
+
+There is no resume. `Runner` in Python writes no file until `save` is called. A subclass of `Runner` with its own
+`arun()` that does not call the original one is saved only at the end of its run.
+
 `evalkit compare` reports on two saved runs, `evalkit report` prints the report on one, and `evalkit list` shows
 the evals in a file with their scorers, cases, tags and subsets. When a folder given to `compare` or `report` is no
 saved run, or can't be read, they print one line that names the folder and the reason, write no report, and exit 2.
+`compare` and `--baseline` also refuse an incomplete run that way. `report` shows one, and exits 0.
 
 ## compare-report
 
 Baseline: the newest saved run of the same eval with the same case selection, trial count and named facts (see
 run-facts), in which at least one task succeeded and whose error rate is within its limit. When there is none,
-evalkit says whether this run becomes one. Comparison matches cases by id: per scorer, a regression passed
+evalkit says whether this run becomes one. An incomplete run is never the baseline and never stops the search. The
+terminal and the saved `report.md` say how many with the same selection and trial count were passed over, of those newer
+than the baseline, or of all when there is none: `Passed over 1 incomplete run.` Comparison matches cases by id: per scorer, a regression passed
 before and fails now, an improvement the reverse. When there is a baseline, the report opens with a verdict
 (Better, Worse, Mixed, Within noise, No change), or with "Not comparable" and no comparison when the named facts
 are not equal. After a verdict comes the error warning when over the limit saved with the run (with the
@@ -220,6 +250,9 @@ the report on one run and in a comparison; the exit code does not change.
 Runs saved by an older evalkit still load: one trial per case, and no saved thresholds, so as a candidate such a
 run gets the noise margin on every scorer.
 
+The report on an incomplete run opens with `**Incomplete: 12 of 40 trials finished.**` It gives the pass rates so far,
+and no duration.
+
 ## trials
 
 - `Eval(trials=N)` / `Runner(trials=N)` / `--trials N`, default 1. Each case runs N times under the same
@@ -232,6 +265,7 @@ run gets the noise margin on every scorer.
   thresholds beside `:pass_rate` and `:mean`: `case:pass@k`, `case:pass^k`, and `NAME:pass@k`,
   `NAME:pass^k` for any scorer. A threshold of `NAME:pass^k` = 1.0 fails the run when any trial of any case
   fails that scorer.
+- An incomplete run has no pass@k and no pass^k in its summary and report, since they need every trial.
 - The error alarm's unit is one trial of one case. A `FatalTaskError` stops only its own trial.
 - A task that writes files of its own decides where they go and can return their paths in its output, which
   `results.jsonl` saves per trial.

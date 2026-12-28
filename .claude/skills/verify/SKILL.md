@@ -6,8 +6,8 @@ description: Runs evalkit from the command line, offline and free, and checks wh
 # Verify evalkit by running it
 
 evalkit runs a task on every case of a dataset, scores each output, saves the run, compares it with the
-previous one, and exits 0 (checks passed), 1 (a check failed) or 2 (usage error). Run steps 1 to 5, which take a
-few seconds, then do step 6.
+previous one, and exits 0 (checks passed), 1 (a check failed) or 2 (usage error). Run steps 1 to 7, which take less
+than a minute, then do step 8.
 
 - In every block, replace `<checkout>` with the full path of the checkout you are testing. Keep the `cd`, even if
   you are already there: Claude Code can put the shell back in the folder the session started in after each call,
@@ -309,9 +309,101 @@ Each run prints `evalkit code: <path>`, as in step 2.
 - **`compare` with `--fail-on-regression`:** exit 2, with the error of `run` but for `Eval 'facts': `, and the report
   all the same: `compare: same as saved`.
 
-## 6. Run what your change touches
+## 6. Ctrl-C
 
-Steps 1 to 5 check only that evalkit works in general. Now run the behavior your change touches, the way a user
+```sh
+cd "<checkout>" || exit 1
+OUT=$(mktemp -d); echo "OUT=$OUT"
+cat > "$OUT/slow.py" <<'EOF'
+import os, time
+from evalkit import Dataset, Eval, ExactMatch, Example
+def task(text):  # with SLOW, the third case takes four seconds
+    if "SLOW" in os.environ and text == "c":
+        time.sleep(4)
+    return text
+slow = Eval("slow", Dataset([Example(c, c, c) for c in "abcd"]), task, [ExactMatch()], runner_options={"concurrency": 1})
+EOF
+cat > "$OUT/stop.py" <<'EOF'
+import signal, subprocess, sys, time
+from pathlib import Path
+out = Path(sys.argv[1])
+signal.signal(signal.SIGINT, signal.default_int_handler)  # a job that a script starts in the background ignores Ctrl-C
+run = subprocess.Popen([".venv/bin/evalkit", "run", out / "slow.py", "-o", out / "runs"])
+def saved():
+    return sum(len(file.read_text().splitlines()) for file in out.glob("runs/slow/*/results.jsonl"))
+while saved() < 2 and run.poll() is None:
+    time.sleep(0.01)
+run.send_signal(signal.Signals[sys.argv[2]])
+print("evalkit ended with", run.wait())
+EOF
+env -u ANTHROPIC_API_KEY SLOW=1 .venv/bin/python "$OUT/stop.py" "$OUT" SIGINT
+A=$(printf '%s\n' "$OUT"/runs/slow/*); ls "$A"
+env -u ANTHROPIC_API_KEY .venv/bin/evalkit report "$A" > "$OUT/report.md"; echo "exit $?"
+cat "$OUT/report.md"; diff "$OUT/report.md" "$A/report.md" && echo "report: same as saved"
+```
+
+- **Ctrl-C while the third of four cases runs:** no traceback and no summary. After at most four seconds these lines are
+  there, and -2 means that evalkit ended by the signal, which a shell reads as 130:
+
+  ```
+  evalkit: stopping; waiting for the tasks that are still running
+  evalkit: interrupted: 2 of 4 trials saved in <OUT>/runs/slow/<id>
+  evalkit ended with -2
+  ```
+- **What is saved:** `report.md`, `results.jsonl` and `run.json`.
+- **`report`:** exit 0. After the title comes `**Incomplete: 2 of 4 trials finished.**`, then `cases passed` with 2 of 2
+  (100.0%), and no duration in the line of the run. Ends with `report: same as saved`.
+
+## 7. A kill, and the commands after it
+
+```sh
+cd "<checkout>" || exit 1
+OUT=$(mktemp -d); echo "OUT=$OUT"
+cat > "$OUT/slow.py" <<'EOF'
+import os, time
+from evalkit import Dataset, Eval, ExactMatch, Example
+def task(text):  # with SLOW, the third case takes four seconds
+    if "SLOW" in os.environ and text == "c":
+        time.sleep(4)
+    return text
+slow = Eval("slow", Dataset([Example(c, c, c) for c in "abcd"]), task, [ExactMatch()], runner_options={"concurrency": 1})
+EOF
+cat > "$OUT/stop.py" <<'EOF'
+import signal, subprocess, sys, time
+from pathlib import Path
+out = Path(sys.argv[1])
+signal.signal(signal.SIGINT, signal.default_int_handler)  # a job that a script starts in the background ignores Ctrl-C
+run = subprocess.Popen([".venv/bin/evalkit", "run", out / "slow.py", "-o", out / "runs"])
+def saved():
+    return sum(len(file.read_text().splitlines()) for file in out.glob("runs/slow/*/results.jsonl"))
+while saved() < 2 and run.poll() is None:
+    time.sleep(0.01)
+run.send_signal(signal.Signals[sys.argv[2]])
+print("evalkit ended with", run.wait())
+EOF
+env -u ANTHROPIC_API_KEY SLOW=1 .venv/bin/python "$OUT/stop.py" "$OUT" SIGKILL
+A=$(printf '%s\n' "$OUT"/runs/slow/*); ls "$A"
+env -u ANTHROPIC_API_KEY .venv/bin/evalkit report "$A" > "$OUT/report.md"; echo "exit $?"
+sed -n 3p "$OUT/report.md"
+env -u ANTHROPIC_API_KEY .venv/bin/evalkit compare "$A" "$A"; echo "exit $?"
+env -u ANTHROPIC_API_KEY .venv/bin/evalkit run "$OUT/slow.py" -o "$OUT/runs" --baseline "$A"; echo "exit $?"
+env -u ANTHROPIC_API_KEY .venv/bin/evalkit run "$OUT/slow.py" -o "$OUT/runs"; echo "exit $?"
+env -u ANTHROPIC_API_KEY .venv/bin/evalkit run "$OUT/slow.py" -o "$OUT/runs"; echo "exit $?"
+```
+
+- **The kill:** evalkit prints nothing, and then `evalkit ended with -9`. Saved are `results.jsonl` and `run.json`.
+- **`report`:** exit 0, `**Incomplete: 2 of 4 trials finished.**`
+- **`compare`:** exit 2, only `evalkit: error: <OUT>/runs/slow/<id> is an incomplete run, which can't be compared;
+  'evalkit report' shows its finished trials`.
+- **`--baseline`:** exit 2, no summary, only the same line with `Eval 'slow': ` after `error: `.
+- **The next run:** exit 0, `cases passed: 4/4 (100.0%)`, `No previous run to compare against; this run is now the
+  baseline.` and then `Passed over 1 incomplete run.`
+- **The run after that:** exit 0, `vs <id>: 0 improved, 0 regressed` with the id of the run before it, and nothing on
+  incomplete runs.
+
+## 8. Run what your change touches
+
+Steps 1 to 7 check only that evalkit works in general. Now run the behavior your change touches, the way a user
 would reach it: an eval file and an `evalkit` command, with the same `cd`, the same guards and a new `OUT`. The
 steps above do not reach everything. For example, they leave out retries, timeouts, concurrency, tags and subsets,
 CSV data, the other scorers, `ExactMatch` ignoring case and outer spaces, `required` scorers and `weights`, which
@@ -322,7 +414,7 @@ that error in a comparison, a scorer that must always pass, or two runs with dif
 
 ## Report
 
-- Each command, its exit code and what you saw, for steps 1 to 6.
+- Each command, its exit code and what you saw, for steps 1 to 8.
 - Every difference from the expected output. One that the change does not explain is a finding.
 - Never edit the expected output to make it match without saying why. A change that is meant to alter this output
   updates this file in the same PR, and the PR says why. No test compares this file with evalkit's output.

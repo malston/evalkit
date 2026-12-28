@@ -133,6 +133,24 @@ When evalkit comes to a damaged run while it looks for the baseline, it stops be
 and one line that names the run. Either file can be damaged: it can't be read, or `results.jsonl` lacks results. Move
 that run's folder away, or use `--no-baseline`.
 
+evalkit saves each trial as soon as it is graded, so a run that you stop with Ctrl-C, or that is killed, keeps the trials
+that had finished. After Ctrl-C the last line says how many there are:
+
+```
+evalkit: interrupted: 12 of 40 trials saved in runs/support-classify/<id>
+```
+
+- Trials that were still running are lost. evalkit has to wait for the ones of a sync task, since Python can't stop a
+  thread. After a second Ctrl-C the last line comes at once, but the process still ends only when those tasks do.
+- Such a run is **incomplete**, and so is one that is still going. `evalkit report` shows its pass rates so far, without
+  pass@k and pass^k. `evalkit compare` and `--baseline` refuse it with exit code 2.
+- It is never the automatic baseline. The next run says `Passed over 1 incomplete run.`
+- `RunResult.load(folder)` refuses it too. `RunResult.load(folder, allow_incomplete=True)` gives the finished trials, and
+  the result has `incomplete` and `planned_trials`.
+- evalkit can't resume it: the next run starts again from the first case.
+
+This holds for `evalkit run`. In Python, `Runner` writes no file until you call `save()`.
+
 ### Run facts
 
 Scores also move when the grading changes. After a change of the judge's model, a comparison with yesterday's run
@@ -223,12 +241,14 @@ Exit codes are ready for CI:
     stderr names the file and the line;
   - a misspelled option of `Eval`, or in `runner_options` or `dataset_options`;
   - a trial count, `--limit` or `--sample` below 1;
-  - a `--baseline` folder that is missing or holds no saved run, a damaged run that evalkit comes to while it
+  - a `--baseline` folder that is missing, or holds no saved run or an incomplete one, a damaged run that evalkit comes to while it
     [looks for the baseline](#run-folders-and-baselines), or an `--out` folder that can't be written to;
   - `run_facts` that are not strings, or a name in `match_facts` that they lack;
   - `--fail-on-regression` with a baseline that is [not comparable](#run-facts). `evalkit compare` prints or saves its
     report first;
   - a threshold outside 0 to 1, or on an unknown scorer or statistic, such as `"name:median"`.
+
+After Ctrl-C a shell reads `130`, so CI never takes a run that you stopped for one that failed its checks.
 
 evalkit loads the cases and the baseline of every selected eval first. If one eval writes a dataset that another
 one reads, run them with two commands.

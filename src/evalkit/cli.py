@@ -2,12 +2,17 @@
 
 Exit codes: 0 when every check passes, 1 when a threshold or regression check
 fails (or every task errored), 2 for usage and configuration errors.
+
+``evalkit run`` saves each trial as soon as it is graded, since a run can be long and cost money. Until the last
+one is there, the run is marked as incomplete. After Ctrl-C evalkit says what is saved, and ends by that signal.
 """
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import os
+import signal
 import sys
 import threading
 import traceback
@@ -19,7 +24,8 @@ from . import __version__
 from .compare import Comparison, FactChange, compare_runs, unmatched_facts
 from .dataset import Dataset, DatasetError
 from .report import describe_selection, render_comparison, render_run
-from .runner import DEFAULT_MAX_ERROR_RATE, Runner, RunResult, replace_file, writable_result
+from .runner import (DEFAULT_MAX_ERROR_RATE, ExampleResult, Runner, RunResult, replace_file, result_line,
+                     writable_result)
 from .scorers import score_names
 from .spec import Eval, SpecError, _CausedSpecError, _read_facts, _user_frames, load_evals
 
@@ -138,9 +144,11 @@ def _parse_thresholds(items: list[str]) -> dict[str, float]:
     return out
 
 
-def _latest_run(ev: Eval, directory: Path, selection: dict, trials: int, facts: dict) -> tuple[Path | None, str]:
+def _latest_run(ev: Eval, directory: Path, selection: dict, trials: int,
+                facts: dict) -> tuple[Path | None, list[str]]:
     """The newest saved run in ``directory`` with the same case selection, trials per case and named
-    facts in which a task succeeded, and a line on the newer runs that only their facts ruled out.
+    facts in which a task succeeded, and what to say of the newer runs that only their facts ruled out,
+    and of those that are incomplete.
 
     Matching the selection means a ``--tag quick`` run is compared with the
     last ``--tag quick`` run, not with a run of every case. Runs with
@@ -149,30 +157,32 @@ def _latest_run(ev: Eval, directory: Path, selection: dict, trials: int, facts: 
     A ``run.json`` that can't be read is a setup error: that run could be the baseline.
     """
     if not os.path.isdir(directory):  # Path.is_dir() raises when a folder above can't be read
-        return None, ""
-    passed_over = []
+        return None, []
+    passed_over, incomplete = [], 0
     # Run ids start with a UTC timestamp, so name order is time order.
     for run in sorted((p for p in directory.iterdir() if (p / "run.json").is_file()), reverse=True):
         try:
             meta = json.loads((run / "run.json").read_text())
             config = meta.get("config", {})
-            matches = ((config.get("selection") or {}) == selection
-                       and config.get("trials", 1) == trials  # runs from before trials ran each case once
-                       and _can_be_baseline(meta))
+            same = ((config.get("selection") or {}) == selection
+                    and config.get("trials", 1) == trials)  # runs from before trials ran each case once
+            incomplete += same and bool(meta.get("incomplete"))
+            matches = same and _can_be_baseline(meta)
         except Exception as e:  # files that evalkit did not write can be wrong in any way
             raise SpecError(f"Eval {ev.name!r}: can't read {run / 'run.json'} ({type(e).__name__}: {e})") from None
         if not matches:
             continue
         if not unmatched_facts(config, facts):
-            return run, _describe_passed_over(passed_over, facts, "run{s} newer than the baseline")
+            return run, _describe_passed_over(passed_over, facts, "run{s} newer than the baseline", incomplete)
         passed_over.append(config)
-    return None, _describe_passed_over(passed_over, facts, "earlier run{s}")
+    return None, _describe_passed_over(passed_over, facts, "earlier run{s}", incomplete)
 
 
-def _describe_passed_over(configs: list[dict], facts: dict, which: str) -> str:
-    """How many runs were no baseline only because of their facts, and why. "" for none."""
+def _describe_passed_over(configs: list[dict], facts: dict, which: str, incomplete: int) -> list[str]:
+    """How many runs were no baseline only because of their facts, and why, and how many were incomplete."""
+    cut = [f"Passed over {incomplete} incomplete run{'s' if incomplete > 1 else ''}."] if incomplete else []
     if not configs:
-        return ""
+        return cut
     several = len(configs) > 1
     with_facts = [config["run_facts"] for config in configs if config.get("run_facts")]
     reasons = []
@@ -185,11 +195,14 @@ def _describe_passed_over(configs: list[dict], facts: dict, which: str) -> str:
     n_without = len(configs) - len(with_facts)
     if n_without:
         reasons.append(f"{n_without if several else 'it'} saved no run facts")
-    return f"Passed over {len(configs)} {which.format(s='s' if several else '')}: {', '.join(reasons)}."
+    return [f"Passed over {len(configs)} {which.format(s='s' if several else '')}: {', '.join(reasons)}.", *cut]
 
 
 def _can_be_baseline(meta: dict) -> bool:
-    """Whether a run with this ``run.json`` has cases, a task that succeeded and errors within its limit."""
+    """Whether a run with this ``run.json`` has cases, a task that succeeded and errors within its limit.
+
+    An incomplete run has no totals, so it never can.
+    """
     n = max((s.get("n", 0) for s in meta.get("summary", {}).values()), default=0)
     if not n or meta.get("n_task_errors", 0) >= n:
         return False
@@ -249,6 +262,116 @@ class _Progress:
             print("\r" + " " * (len(self.label) + 30) + "\r", end="", file=sys.stderr, flush=True)
 
 
+class _LiveRun:
+    """Saves each trial of one eval as soon as it is graded, and stops the run at Ctrl-C.
+
+    evalkit hands ``start`` and the object itself to the ``Runner``. A runner with its own ``arun`` never calls
+    ``start``, and then nothing is saved before the end.
+    """
+
+    def __init__(self, ev: Eval, folder: Path, progress: _Progress) -> None:
+        self.ev, self.folder, self.progress = ev, folder, progress
+        self.settings: dict = {}  # what run.json saves beside the settings of the runner
+        self.run_dir: Path | None = None
+        self.file = self.main = None
+        self.failed = False
+
+    def start(self, run: RunResult) -> None:
+        run.config.update(self.settings)
+        # Where the next bytes of results.jsonl go, and the bytes that are not there yet. What a failed write left
+        # of a line is completed before the next line, so only the end of the file can ever be cut off.
+        self.unsaved = (0, b"")
+        try:
+            run_dir = run.save(self.folder)
+            self.file = (run_dir / "results.jsonl").open("r+b", buffering=0)
+        except OSError as e:
+            raise SpecError(_cant_save(self.ev, self.folder, e.strerror)) from None
+        self.run_dir, self.main, self.loop = run_dir, asyncio.current_task(), asyncio.get_running_loop()
+
+    def __call__(self, result: ExampleResult) -> None:
+        if self.file:
+            self.save(result)
+        self.progress(result)
+
+    def save(self, result: ExampleResult) -> None:
+        try:
+            self.unsaved = (self.unsaved[0], self.unsaved[1] + result_line(result).encode())
+            self.write()
+        except Exception as e:
+            if not self.failed:
+                self.progress.close()
+                print(f"evalkit: can't write {self.run_dir / 'results.jsonl'}: {getattr(e, 'strerror', None) or e}. "
+                      "The run goes on, and evalkit saves all its results at the end", file=sys.stderr)
+            self.failed = True
+
+    def write(self) -> None:
+        while self.unsaved[1]:
+            at, data = self.unsaved
+            self.file.seek(at)
+            n = self.file.write(data)
+            self.unsaved = (at + n, data[n:])  # one step: a Ctrl-C before it only writes the same bytes again
+
+    def run(self, runner: Runner, dataset: Dataset) -> RunResult:
+        def stop(signum, frame):
+            """What asyncio does at Ctrl-C from Python 3.11 on, and no trial is saved, scored or tried again."""
+            signal.signal(signal.SIGINT, signal.default_int_handler)  # a second Ctrl-C does not wait for threads
+            if self.main is None or self.main.done():
+                raise KeyboardInterrupt
+            runner._stopped = True
+            self.main.add_done_callback(self.say_waiting)
+            self.main.cancel()
+            self.loop.call_soon_threadsafe(lambda: None)  # wakes the loop
+
+        self.waits = not runner._task_is_async
+        # Ctrl-C can be ignored, as in a job that a script starts with &, or an eval file can handle it.
+        ours = (threading.current_thread() is threading.main_thread()
+                and signal.getsignal(signal.SIGINT) is signal.default_int_handler)
+        if ours:
+            signal.signal(signal.SIGINT, stop)
+        try:
+            return runner.run(dataset)
+        except asyncio.CancelledError:
+            if runner._stopped:
+                raise KeyboardInterrupt from None
+            raise
+        finally:
+            if ours:
+                signal.signal(signal.SIGINT, signal.default_int_handler)
+            self.progress.close()
+            if self.file:
+                try:
+                    self.write()
+                except OSError:
+                    pass  # said when it first failed
+                self.file.close()
+
+    def say_waiting(self, _task) -> None:
+        self.progress.close()
+        if self.waits:  # Python can't stop a thread
+            print("evalkit: stopping; waiting for the tasks that are still running", file=sys.stderr, flush=True)
+
+
+def _end_by_ctrl_c(run_dir: Path, error: KeyboardInterrupt) -> None:
+    """Say what is saved of the run in ``run_dir``, and let ``error`` end Python without its traceback.
+
+    What the files say counts: Ctrl-C can come when they are whole already.
+    """
+    try:
+        run = RunResult.load(run_dir, allow_incomplete=True)
+    except Exception:  # a task can move or change the files; the traceback of Ctrl-C then stays
+        return
+    problem = ""
+    if run.incomplete:
+        try:
+            replace_file(run_dir / "report.md", [render_run(run, max_error_rate=_saved_error_limit(run))])
+        except Exception as e:  # half a character in an output can't be written either
+            problem = f"; can't write report.md: {getattr(e, 'strerror', None) or e}"
+    print(f"evalkit: interrupted: {len(run)} of {run.planned_trials or len(run)} trials saved in {run_dir}{problem}",
+          file=sys.stderr)
+    show = sys.excepthook
+    sys.excepthook = lambda kind, e, tb: None if e is error else show(kind, e, tb)
+
+
 def _select(evals: list[Eval], names: list[str] | None) -> list[Eval]:
     if not names:
         return evals
@@ -266,12 +389,11 @@ class _Prepared:
     dataset: Dataset
     selection: dict
     runner: Runner
-    progress: _Progress
-    facts: dict  # what run.json saves about its run facts
+    live: _LiveRun
     folder: Path  # where its runs are saved
     baseline_dir: Path | None
     baseline: RunResult | None
-    passed_over: str  # a line on the runs that can't be its baseline because of their facts, or ""
+    passed_over: list[str]  # on the runs that are not its baseline because of their facts, or are incomplete
 
 
 def _prepare(ev: Eval, args: argparse.Namespace) -> _Prepared:
@@ -282,20 +404,26 @@ def _prepare(ev: Eval, args: argparse.Namespace) -> _Prepared:
     try:
         ds, selection = _select_cases(ev, ev.load_dataset(), args)
         trials = ev.trials if args.trials is None else args.trials
-        progress = _Progress(ev.name, len(ds) * trials, not args.quiet)
-        runner = ev.runner(concurrency=args.concurrency, trials=trials, on_result=progress)
-        facts = _read_facts(ev)  # after runner(), in which a subclass of Eval can set up what they say
         folder = Path(args.out) / ev.name
-        baseline_dir, passed_over = None, ""
+        live = _LiveRun(ev, folder, _Progress(ev.name, len(ds) * trials, not args.quiet))
+        runner = ev.runner(concurrency=args.concurrency, trials=trials, on_result=live)
+        runner._on_start = live.start
+        facts = _read_facts(ev)  # after runner(), in which a subclass of Eval can set up what they say
+        live.settings = {
+            "eval": ev.name, **facts, **({"selection": selection} if selection else {}),
+            "max_error_rate": ev.max_error_rate if args.max_error_rate is None else args.max_error_rate,
+            # Saved for later comparisons: a scorer that must always pass has no noise margin.
+            "thresholds": {**ev.thresholds, **_parse_thresholds(args.fail_under)}}
+        baseline_dir, passed_over = None, []
         if not args.no_baseline:
             baseline_dir, passed_over = (_latest_run(ev, folder, selection, runner.trials, facts)
-                                         if args.baseline == "latest" else (Path(args.baseline), ""))
+                                         if args.baseline == "latest" else (Path(args.baseline), []))
         baseline = None if baseline_dir is None else _load_baseline(ev, baseline_dir)
         if args.fail_on_regression and baseline is not None:
             unmatched = unmatched_facts(baseline.config, facts)
             if unmatched:
                 raise SpecError(f"Eval {ev.name!r}: {_cannot_check(args.baseline, unmatched)}")
-        return _Prepared(ds, selection, runner, progress, facts, folder, baseline_dir, baseline, passed_over)
+        return _Prepared(ds, selection, runner, live, folder, baseline_dir, baseline, passed_over)
     except (KeyboardInterrupt, *_USAGE_ERRORS):
         raise
     except BaseException as e:  # a loader of the user's can call sys.exit()
@@ -315,14 +443,18 @@ def _load_baseline(ev: Eval, folder: Path) -> RunResult:
         raise SpecError(f"Eval {ev.name!r}: {e}") from None
 
 
-def _load_run(folder: Path) -> RunResult:
+def _load_run(folder: Path, *, allow_incomplete: bool = False) -> RunResult:
     """The run saved in ``folder``, or a setup error that names the folder and says why it can't be read."""
     try:
-        return RunResult.load(folder)
+        run = RunResult.load(folder, allow_incomplete=True)
     except FileNotFoundError as e:
         raise SpecError(str(e)) from None
     except Exception as e:  # files that evalkit did not write can be wrong in any way
         raise SpecError(f"{folder} is not a saved evalkit run ({type(e).__name__}: {e})") from None
+    if run.incomplete and not allow_incomplete:
+        raise SpecError(f"{folder} is an incomplete run, which can't be compared; 'evalkit report' shows its "
+                        "finished trials")
+    return run
 
 
 def _make_folder(ev: Eval, folder: Path) -> None:
@@ -333,7 +465,11 @@ def _make_folder(ev: Eval, folder: Path) -> None:
     except OSError as e:
         problem = e.strerror
     if problem:
-        raise SpecError(f"Eval {ev.name!r}: can't save runs in {folder}: {problem}")
+        raise SpecError(_cant_save(ev, folder, problem))
+
+
+def _cant_save(ev: Eval, folder: Path, problem: str | None) -> str:
+    return f"Eval {ev.name!r}: can't save runs in {folder}: {problem}"
 
 
 def _cmd_run(args: argparse.Namespace) -> int:
@@ -348,19 +484,24 @@ def _cmd_run(args: argparse.Namespace) -> int:
     prepared = [_prepare(ev, args) for ev in evals]
     for ev, ready in zip(evals, prepared):
         _make_folder(ev, ready.folder)
-    failed = False
+    try:
+        return _run_evals(evals, prepared, args, extra_thresholds)
+    except KeyboardInterrupt as e:
+        started = [ready.live.run_dir for ready in prepared if ready.live.run_dir]
+        if started:
+            _end_by_ctrl_c(started[-1], e)
+        raise
 
+
+def _run_evals(evals: list[Eval], prepared: list[_Prepared], args: argparse.Namespace,
+               extra_thresholds: dict[str, float]) -> int:
+    failed = False
     for ev, ready in zip(evals, prepared):
-        result = ready.runner.run(ready.dataset)
-        ready.progress.close()
-        result.config.update(eval=ev.name, **ready.facts)
+        result = ready.live.run(ready.runner, ready.dataset)
+        result.config.update(ready.live.settings)  # a runner with its own arun() does not have them yet
         if ready.selection:
-            result.config["selection"] = ready.selection
             print(f"Selection: {describe_selection(ready.selection)} ({len(ready.dataset)} cases)")
-        max_error_rate = ev.max_error_rate if args.max_error_rate is None else args.max_error_rate
-        result.config["max_error_rate"] = max_error_rate
-        # Saved for later comparisons: a scorer that must always pass has no noise margin.
-        result.config["thresholds"] = {**ev.thresholds, **extra_thresholds}
+        max_error_rate = result.config["max_error_rate"]
         # Errors first: with too many of them, the score thresholds below say nothing.
         problems = result.health(max_error_rate) + ev.check_thresholds(result, extra_thresholds)
         result.results = [writable_result(r) for r in result.results]
@@ -373,12 +514,13 @@ def _cmd_run(args: argparse.Namespace) -> int:
         if as_text:
             print(f"{len(as_text)} trial{'s have' if len(as_text) > 1 else ' has'} a value that can't be written as "
                   f"JSON and was saved as text: {', '.join(dict.fromkeys(p for places in as_text for p in places))}")
+        passed_over = "\n\n".join(ready.passed_over)
         if ready.baseline is not None:
             comparison = compare_runs(ready.baseline, result)
             if args.fail_on_regression:
                 problems = [*problems, *_regression_problems(comparison)]
             report = render_comparison(comparison, threshold_problems=problems,
-                                       max_error_rate=max_error_rate, passed_over=ready.passed_over)
+                                       max_error_rate=max_error_rate, passed_over=passed_over)
             if comparison.comparable:
                 n_reg, n_imp = len(comparison.regressions), len(comparison.improvements)
                 print(f"vs {ready.baseline_dir.name}: {n_imp} improved, {n_reg} regressed")
@@ -393,13 +535,13 @@ def _cmd_run(args: argparse.Namespace) -> int:
                     print(f"  {fact}")
         else:
             report = render_run(result, threshold_problems=problems, max_error_rate=max_error_rate,
-                                passed_over=ready.passed_over)
+                                passed_over=passed_over)
             if args.baseline == "latest" and not args.no_baseline:
                 print("No previous run to compare against; this run is now the baseline."
                       if _can_be_baseline(result.to_dict()) else
                       "No previous run to compare against. This run had too many errors to become the baseline.")
-        if ready.passed_over:
-            print(ready.passed_over)
+        for line in ready.passed_over:
+            print(line)
         replace_file(run_dir / "report.md", [report])
         print(f"Report: {run_dir / 'report.md'}")
 
@@ -441,7 +583,7 @@ def _cmd_compare(args: argparse.Namespace) -> int:
 
 
 def _cmd_report(args: argparse.Namespace) -> int:
-    run = _load_run(Path(args.run_dir))
+    run = _load_run(Path(args.run_dir), allow_incomplete=True)
     print(render_run(run, max_error_rate=_saved_error_limit(run)), end="")
     return EXIT_OK
 
