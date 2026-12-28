@@ -121,6 +121,13 @@ records the spread. Ready-made `CORRECTNESS`, `COMPLETENESS`, `RELEVANCE`, `SAFE
 Default client `anthropic_judge()`: `claude-opus-5-5`, medium effort, structured output, server-side refusal
 fallbacks, no `temperature`. Any function `(system, prompt, schema) -> str`, sync or async, is a client.
 
+No graded text can close its section of the prompt: when the input, the reference answer or the output, as it stands
+in the prompt, holds a closing tag of a section (`</`, its name in any letter case, then white space, `/`, `<`, `>`
+or the end of the text; white space may stand around the slash), the text stays as it is, every section tag of that
+prompt ends in the first of `-2`, `-3` and so on that no text closes a section with, and the prompt opens by saying
+so. `evalkit.judge.section_ending(names, *texts)` gives that ending, or `""` when no tag has to change, also for
+sections that a subclass of `LLMJudge` adds.
+
 When some samples fail, the dimension scores keep the average of the good samples, the case verdict uses that
 value, and each score carries `error` = "k of N judge samples failed: <first error>". The case counts as errored
 for the error alarm. When every sample fails, every score is an error with value 0. The default client keeps the

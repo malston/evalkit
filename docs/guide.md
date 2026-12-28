@@ -410,6 +410,8 @@ How it keeps grades consistent and checkable:
 - **Structured output**: the default client asks Claude for a JSON-schema response, and any answer is
   validated strictly. A malformed answer becomes a scorer error on that case, never a crash.
 - **The graded output is treated as data**: the prompt tells the judge to ignore instructions inside it.
+  When the input, the reference answer or the output holds a closing tag of the prompt's own sections, such as
+  `</response>`, the prompt's tags change, so the text can't end its section, and the judge reads it unchanged.
 - **`samples=3`** grades each case three times and averages, recording the spread in the score's
   metadata so unstable grades are visible. A sample that still fails after the client's own retries
   (the Anthropic SDK retries twice by default) counts the case as errored for the error limit. The
