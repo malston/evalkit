@@ -449,3 +449,10 @@ a label for an unknown dimension exits 2.
 - Generating evals or test cases.
 - Fetching cases from other systems. evalkit reads files.
 - Sampling live traffic, or judging it online.
+- A shared page on which a team reviews and labels outputs.
+- Isolating a task that runs code or shell commands. A task runs with the rights of the user.
+- Attacking an app to test its security.
+- Showing many models side by side. `evalkit compare` compares two runs.
+- Simulating the user in a conversation.
+
+For tools that do some of this, see [When to use another tool](docs/why-evalkit.md#when-to-use-another-tool).

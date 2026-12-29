@@ -191,6 +191,28 @@ evalkit does not:
 The first item is a choice. Good evals are slow to build: choosing the cases and writing the rubrics is the work,
 and it stays with you.
 
+## When to use another tool
+
+evalkit fits when the work is offline, one person or a small team owns it, most graders are your own code, and the
+question is what a change made better or worse.
+
+For some needs, another tool is the better choice. There are no plans to build the first four into evalkit:
+
+| What you need | Where to look |
+|---|---|
+| Run agents that execute code or shell commands, in isolation | [Inspect](https://inspect.aisi.org.uk/sandboxing.html) has sandboxes for code that a model writes. [Harbor](https://docs.harborframework.com/) runs agents on tasks that each have a sandbox. |
+| Attack your app to find security holes, or see many models side by side | [promptfoo](https://github.com/promptfoo/promptfoo) does both. |
+| Hold a conversation with a simulated user | [DeepEval](https://deepeval.com/docs/conversation-simulator) has a model that plays the user and writes each next message. |
+| Score live traffic, or review and label outputs as a team on a shared page | [LangSmith](https://docs.langchain.com/langsmith/evaluation-concepts) and [Langfuse](https://langfuse.com/docs/evaluation/overview) do both. |
+| Make a few checks that have one right answer, with no repeated trials | A plain test suite, for example with [pytest](https://docs.pytest.org/). |
+| Test a skill in a Claude Code plugin | [`claude plugin eval`](https://code.claude.com/docs/en/plugin-evals) runs the plugin on your cases, and again without the plugin. |
+
+The table is no ranking. It follows each tool's own documentation as of 2026-12-29. The tools do more than it says,
+and there are others.
+
+evalkit calls your task as an ordinary Python function, with all your rights. If the task runs an agent that
+executes code, isolating it is up to the task.
+
 ## Glossary
 
 **Baseline.** The earlier run a new run is compared against. evalkit picks the newest saved run of the
