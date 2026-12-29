@@ -152,7 +152,7 @@ Terms: a **grader** (or scorer) decides how good an output is. A **judge** is a 
   - [Annotation queues, LangSmith](https://docs.langchain.com/langsmith/annotation-queues), for team review: "Annotation queues give human reviewers a focused workflow for attaching feedback to specific runs or threads."
   - [Annotation queues, Langfuse](https://langfuse.com/docs/evaluation/evaluation-methods/annotation-queues.md), for team review: "built for domain experts to add scores and comments to traces, observations or sessions."
 - **Checked:** 2026-12-29
-- **Status:** Decided, 2026-12-29: evalkit's docs get a short section on when to use another tool, in why-evalkit.md and linked from the README. There are no plans to build the four strengths in the list above into evalkit. The section is not written yet. The rest of this entry stays a suggestion.
+- **Status:** Decided, 2026-12-29: evalkit's docs get a short section on when to use another tool, in why-evalkit.md and linked from the README. There are no plans to build the four strengths in the list above into evalkit. The rest of this entry stays a suggestion.
 
 ### Are the recorded facts about a run checked again when it ends?
 
