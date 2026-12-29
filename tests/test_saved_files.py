@@ -192,7 +192,8 @@ def nested(depth):
 REFUSED = {
     "tuple as a key": ({("a", "b"): 1}, "{('a', 'b'): 1}"),
     "holds itself": (holds_itself(), "[1, [...]]"),
-    "deep nesting": (nested(100_000), "<list that can't be shown as text>"),
+    # How deep Python can go depends on the size of the stack: with 16 MB, 3.15 writes 116,000 levels.
+    "deep nesting": (nested(1_000_000), "<list that can't be shown as text>"),
     "no str": (NoStr(), "NoStr()"),
     "no text at all": (NoText(), "<NoText that can't be shown as text>"),
     "a list with one": ([1, NoText()], "<list that can't be shown as text>"),
