@@ -59,8 +59,9 @@ tests/               pytest suite
 examples/            runnable example evals on made-up data, with offline modes
 exercises/           hands-on exercises: starters, checks and solutions
 docs/                why-evalkit.md (the ideas), guide.md (how to use it), how-it-works.html (an
-                     interactive page: what a run does and how it is judged) and
-                     evals-for-agent-skills-principles.md (rules for testing agent skills)
+                     interactive page: what a run does and how it is judged),
+                     evals-for-agent-skills-principles.md (rules for testing agent skills) and
+                     eval-frameworks-principles.md (design questions about evalkit)
 runs/                saved runs (gitignored)
 ```
 
