@@ -267,9 +267,10 @@ button[aria-current="true"] { background: var(--accent); color: var(--on-accent)
       <p>When the last case is done, evalkit asks two questions. Did too many cases end in an error? Did each scorer reach the
         minimum that you set for it, if you set one?</p></details></li>
     <li><details name="step"><summary>Save the results</summary>
-      <p>A new folder gets <code>run.json</code>, with the settings, the facts and the totals, and <code>results.jsonl</code>, with every
-        answer and its grades. This happens once, after the whole run. If you stop a run before that, nothing of
-        it is saved.</p></details></li>
+      <p>The folder of the run has <code>run.json</code>, with the settings, the facts and the totals, and
+        <code>results.jsonl</code>, with every answer and its grades. evalkit adds each result as soon as it is graded, and
+        the totals at the end. If you stop a run before that, the results so far stay, and the run is marked as
+        incomplete.</p></details></li>
     <li><details name="step"><summary>Compare with the baseline</summary>
       <p>evalkit lists which cases got worse since the baseline and which got better. A run without a baseline skips this
         step. If you chose the baseline yourself and a fact that must match differs, there is <a href="#change">nothing to
@@ -564,7 +565,8 @@ button[aria-current="true"] { background: var(--accent); color: var(--on-accent)
           task, calls the other parts in order, and sets the exit code.</p>
         <dl class="ideas"><dt>Reads</dt><dd>What you type after <code>evalkit</code>, and the <code>run.json</code> of
           earlier runs, to find the baseline.</dd>
-          <dt>Writes</dt><dd>The lines in your terminal, and the file <code>report.md</code>.</dd>
+          <dt>Writes</dt><dd>The lines in your terminal, and the file <code>report.md</code>. During a run it also adds
+            each graded trial to <code>results.jsonl</code>.</dd>
           <dt>Read more</dt><dd><a href="https://github.com/malston/evalkit/blob/main/src/evalkit/cli.py">the code</a> and
             <a href="https://github.com/malston/evalkit/blob/main/docs/guide.md#running-an-eval-with-one-command">running an
             eval</a></dd></dl></li>
@@ -699,8 +701,9 @@ button[aria-current="true"] { background: var(--accent); color: var(--on-accent)
         <p>An error in a scorer does not fail the trial by itself. Its 0 counts like any other 0. The trial also counts
           as one with an error when evalkit checks the <a href="#exit">error limit</a> of the run.</p></li>
       <li><h3>The result is saved with all the others</h3>
-        <p>evalkit keeps the result in memory until the last trial has ended. Then <code>results.jsonl</code> gets one line
-          for each trial, in the order of the cases and not in the order in which they ended.</p>
+        <p><code>results.jsonl</code> gets a line for the trial at once, so the result stays if you stop the run. When the
+          last trial has ended, evalkit puts the lines in the order of the cases, and not in the order in which the trials
+          ended.</p>
         <p>From the results come the totals, the comparison with an earlier run, and the report.</p></li>
     </ol></div>
   </div>
@@ -790,7 +793,8 @@ button[aria-current="true"] { background: var(--accent); color: var(--on-accent)
     <thead><tr><th scope="col">File</th><th scope="col">What is in it</th></tr></thead>
     <tbody>
       <tr><th scope="row"><code data-file>run.json</code></th><td>The settings of the run, the facts that the eval
-        recorded about it, and the totals for each scorer.</td></tr>
+        recorded about it, and the totals for each scorer. In a run that has not finished, a mark in place of the
+        totals.</td></tr>
       <tr><th scope="row"><code data-file>results.jsonl</code></th><td>One line for each trial: the input, the answer, every
         score with its reason, and the error if there was one.</td></tr>
       <tr><th scope="row"><code data-file>report.md</code></th><td>The report for you to read. It is a text file in
